@@ -1,0 +1,196 @@
+schema_version: 2
+app_id: cn.langcore.live2d-studio
+public_slug: langcore-live2d-studio
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+locales:
+  en:
+    display_name: LangCore Live2D Studio
+    summary: Animate layered Live2D characters with WebGL2, local face tracking, and a conversational character creator.
+  zh:
+    display_name: 语核酱 Live2D Studio
+    summary: 使用 WebGL2 舞台与本地面捕驱动分层角色，在创作侧栏通过参考图与对话制作并精修 Live2D 角色。
+access_mode: guest-preview
+surface_tone: auto
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: rig_image
+    capability_contract: image.generate
+    label: Character layer images
+    description: Generates PNG character layers or a single layered SVG from reference artwork.
+    required: false
+  - slot_id: rig_director
+    capability_contract: text.generate
+    label: Visual rig director
+    description: Optional vision and tool-calling model for planning, editing and reviewing four poses.
+    required: false
+  - slot_id: speech
+    capability_contract: audio.synthesize
+    label: Character voice
+    description: Synthesizes speech for lip sync.
+    required: false
+storage_policy:
+  kind: nimi-mediated-default
+safety_profile:
+  intended_audience: general
+  content_descriptors: []
+  ai:
+    direct_interaction: true
+    interaction_notice: absent
+    risk_features: []
+    subject_notice: not-applicable
+    outputs:
+      - modality: text
+        exposure: in-app-only
+        publication_control: not-applicable
+        in_product_notice: absent
+        export_visible_marking: not-applicable
+        machine_readable_marking: absent
+      - modality: image
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: absent
+        export_visible_marking: absent
+        machine_readable_marking: absent
+      - modality: audio
+        exposure: in-app-only
+        publication_control: not-applicable
+        in_product_notice: absent
+        export_visible_marking: not-applicable
+        machine_readable_marking: absent
+  data_practices:
+    publisher_direct_external_network: false
+    telemetry: []
+    third_party_account: none
+    user_content_sharing: none
+    commercial_features: []
+    sensitive_data_categories: []
+  high_impact_decision_uses: []
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build:nimi
+  test_command: pnpm run test:app
+metadata:
+  icon: assets/app-icon.png
+  storefront:
+    schema_version: 2
+    default_locale: en
+    primary_genre: creative-studio
+    secondary_genres: []
+    tag_ids:
+      - creativity
+      - image
+      - voice
+      - local-first
+    brand:
+      accent_color: '#2059DB'
+      surface_tone: light
+    locales:
+      en:
+        tagline: Turn one illustration into a live rigged Live2D avatar you can refine and export.
+        highlights:
+          - id: dual-mode-create
+            title: Reference artwork to live rig
+            description: Choose Vector (SVG) for a crisp single-pass rig with 2× textures or Layered (PNG) for multi-sheet artwork, then refine directly in chat.
+            showcase_id: create-sidebar
+          - id: real-time-stage
+            title: WebGL2 motion & local face tracking
+            description: Drive head tilt, jelly eyes, lip sync, expressions and coupled hair physics with your pointer, sliders or on-device MediaPipe tracking.
+            showcase_id: live-stage
+          - id: layers-and-export
+            title: Inspect every part and export
+            description: Toggle individual layers, roll back the last five versions, or export portable Studio ZIPs and layered PSD packages for Cubism and VTube Studio.
+            showcase_id: layers-export
+      zh:
+        tagline: 从一张角色立绘出发，在舞台上实时驱动、对话精修并导出分层 Live2D 角色。
+        highlights:
+          - id: dual-mode-create
+            title: 参考图直出可动角色
+            description: 支持矢量动画（SVG，2× 清晰纹理）与原画质感（PNG 多分层）双模式，自动检查关节衔接并可在侧栏持续对话精修。
+            showcase_id: create-sidebar
+          - id: real-time-stage
+            title: WebGL2 实时驱动与本地面捕
+            description: 支持指针跟随、表情与口型滑杆、物理头发摆动以及本地 MediaPipe 摄像头面捕，画面不离开本机。
+            showcase_id: live-stage
+          - id: layers-and-export
+            title: 逐层检视与多格式导出
+            description: 自由开关和替换部件、回滚最近五版快照，并导出通用角色 ZIP 与分层 PSD / VTube Studio 素材包。
+            showcase_id: layers-export
+    media:
+      capsule_wide:
+        default: assets/storefront/capsule-wide.webp
+        alt:
+          en: An original anime character framed by floating Live2D rigging wireframes, bezier nodes and parameter sliders on a bright drafting grid.
+          zh: 置于浅蓝制图网格上的原创二次元角色，周围环绕 Live2D 网格线框、贝塞尔控制点与参数滑杆。
+      capsule_portrait:
+        default: assets/storefront/capsule-portrait.webp
+        alt:
+          en: Portrait artwork of an original cel-shaded character surrounded by glowing blue and lime Live2D mesh joints and translucent layer cards.
+          zh: 竖版原创二次元角色立绘，周围分布蓝绿色 Live2D 骨骼网格与半透明分层卡片。
+      hero_banner:
+        default: assets/storefront/hero-banner.webp
+        focal_point:
+          x: 0.68
+          y: 0.45
+        alt:
+          en: An original anime character emerging from exploded translucent eye, hair and outfit layers with blue Live2D rigging curves on the right side of a light drafting canvas.
+          zh: 画布右侧的原创二次元角色与展开的眼睛、发丝和服饰透明分层及蓝色 Live2D 绑定曲线。
+      showcase:
+        - id: create-sidebar
+          kind: poster
+          target_carrier: all
+          is_fictional_sample: false
+          title:
+            en: Conversational character studio
+            zh: 对话式双模式创作侧栏
+          caption:
+            en: Open the Create tab alongside LangCore on stage to select your Nimi director and artist slots, switch between Vector (SVG) and Layered (PNG) creation, and refine characters in chat.
+            zh: 在舞台展示语核酱的同时打开右侧「创作」标签，选择 Nimi 导演与画师模型槽位，在矢量动画（SVG）与原画质感（PNG）双模式中制作和精修角色。
+          alt:
+            en: LangCore Live2D Studio showing LangCore with starry eyes on stage and the right-hand Create sidebar displaying the Nimi director and artist model selectors.
+            zh: 语核酱 Live2D Studio 实机界面：中央舞台展示星芒眼表情的语核酱，右侧创作侧栏显示 Nimi 导演与画师模型选择器。
+          default: assets/storefront/showcase/create-sidebar-en.webp
+          locales:
+            zh: assets/storefront/showcase/create-sidebar-zh.webp
+        - id: live-stage
+          kind: poster
+          target_carrier: desktop
+          is_fictional_sample: false
+          title:
+            en: Live expressions, tracking and sliders
+            zh: 实时表情、本地面捕与参数滑杆
+          caption:
+            en: Trigger expression presets and vowel mouth shapes, enable on-device webcam tracking, or fine-tune head yaw, eye smile and gaze sliders in real time on LangCore.
+            zh: 切换表情与元音口型、开启本机摄像头面捕，或通过滑杆实时微调语核酱的转头、眼部微笑与视线参数。
+          alt:
+            en: LangCore Live2D Studio showing LangCore with a happy expression on stage, expression presets and local webcam controls on the left, and live head and eye parameter sliders on the right.
+            zh: 语核酱 Live2D Studio 实机界面：中央为开心表情的语核酱，左侧为表情预设与本地面捕控制，右侧为实时头部与眼部参数滑杆。
+          default: assets/storefront/showcase/live-stage-en.webp
+          locales:
+            zh: assets/storefront/showcase/live-stage-zh.webp
+        - id: layers-export
+          kind: poster
+          target_carrier: desktop
+          is_fictional_sample: false
+          title:
+            en: Inspectable layers and portable export
+            zh: 独立分层检视与多格式导出
+          caption:
+            en: Browse all 47 decomposed hair, face, eye and outfit layers with individual visibility and opacity controls, ready for Studio ZIP backup or layered PSD and VTube Studio export.
+            zh: 逐层浏览语核酱的 47 个头发、面部与服饰拆件并控制显隐与透明度，支持角色 ZIP 备份与分层 PSD / VTube Studio 导出。
+          alt:
+            en: LangCore Live2D Studio showing LangCore winking on stage beside the expanded Layers inspector listing individual hair and head part thumbnails with Export and To VTS buttons.
+            zh: 语核酱 Live2D Studio 实机界面：中央为俏皮眨眼的语核酱，右侧展开的图层检视面板展示头发与头部拆件缩略图及导出到 VTS 按钮。
+          default: assets/storefront/showcase/layers-export-en.webp
+          locales:
+            zh: assets/storefront/showcase/layers-export-zh.webp
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:5173
+  web:
+    command: pnpm run dev:web-renderer
+    local_port: 5173

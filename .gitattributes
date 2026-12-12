@@ -1,3 +1,18 @@
+LICENSE -text
+
+# Package-managed text must retain canonical LF bytes on Windows checkouts.
+AGENTS.md text eol=lf
+.agents/skills/nimi-app-lifecycle/** text eol=lf
+.nimi/methodology/authority-authoring.yaml text eol=lf
+.github/workflows/nimi-app-release.yml text eol=lf
+.github/workflows/nimi-web-release.yml text eol=lf
+.github/workflows/nimi-storefront-release.yml text eol=lf
+
+# Storefront and portable app-info text must retain canonical LF bytes across Windows and macOS runners.
+NIMI_APP.md text eol=lf
+NIMI_APP.*.md text eol=lf
+nimi.app.yaml text eol=lf
+
 # Mark bundled MediaPipe WASM/JS runtime as vendored so GitHub Linguist accurately detects TypeScript
 public/mediapipe/** linguist-vendored
 *.min.js linguist-vendored

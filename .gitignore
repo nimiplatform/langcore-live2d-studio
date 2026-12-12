@@ -1,9 +1,13 @@
 # Dependencies & build outputs
 node_modules/
 dist/
+dist-web/
 coverage/
 exports/
 .wrangler/
+.vite/
+.nimi/local/
+nimi-web-*.zip
 .env
 .env.*
 *.local
