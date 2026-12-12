@@ -3,7 +3,7 @@ export const PRESENCE_ID_PATTERN = /^[a-zA-Z0-9-]{8,64}$/;
 
 export interface PresenceCryptoLike {
   randomUUID?: () => string;
-  getRandomValues?: <T extends ArrayBufferView>(array: T) => T;
+  getRandomValues?: (array: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>;
 }
 
 export interface PresenceStorageLike {

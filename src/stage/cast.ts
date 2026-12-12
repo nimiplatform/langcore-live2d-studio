@@ -100,18 +100,25 @@ export function decodeCast(raw: string | null | undefined): StageCast | null {
   return cast;
 }
 
-export function loadStoredCast(): StageCast | null {
+// Account-backed packs have to be registered before decodeCast resolves their IDs.
+export function storedCastGuestIds(storage: Pick<Storage, 'getItem'>): string[] {
+  const records = storage.getItem(CAST_STORAGE_KEY)?.split(',') ?? [];
+  return records.map(record => record.split('~', 1)[0]).filter(id => id && id !== '_').slice(0, MAX_GUESTS);
+}
+
+export function loadStoredCast(storage?: Pick<Storage, 'getItem'>): StageCast | null {
   try {
-    return decodeCast(window.localStorage.getItem(CAST_STORAGE_KEY));
+    return decodeCast((storage ?? window.localStorage).getItem(CAST_STORAGE_KEY));
   } catch {
     return null;
   }
 }
 
-export function storeCast(cast: StageCast): void {
+export function storeCast(cast: StageCast, storage?: Pick<Storage, 'setItem' | 'removeItem'>): void {
   try {
-    if (cast.guests.length === 0) window.localStorage.removeItem(CAST_STORAGE_KEY);
-    else window.localStorage.setItem(CAST_STORAGE_KEY, encodeCast(cast));
+    const target = storage ?? window.localStorage;
+    if (cast.guests.length === 0) target.removeItem(CAST_STORAGE_KEY);
+    else target.setItem(CAST_STORAGE_KEY, encodeCast(cast));
   } catch {
     // ignore storage errors
   }

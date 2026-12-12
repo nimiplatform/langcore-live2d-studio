@@ -1,8 +1,10 @@
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useContext, useState, useSyncExternalStore } from 'react';
 import { Loader2, Square } from 'lucide-react';
 import { getSpeechEngine, type SpeechEngineId } from '../engine/speech';
 import { useI18n, type Locale } from '../i18n/translations';
 import { StudioSlider } from './StudioSlider';
+
+export const SpeechModelControl = React.createContext<React.ReactNode>(null);
 
 interface SpeechDict {
   tab: string;
@@ -329,6 +331,7 @@ export const SpeechSettingsBlock: React.FC<{ onPickSample?: (text: string) => vo
   const isCloud = settings.engine === 'cloud';
   const [forceCustomVoice, setForceCustomVoice] = useState(false);
 
+  const speechSlot = useContext(SpeechModelControl);
   const provider = matchCloudProvider(settings.cloudBaseUrl);
   const presetVoiceIds = provider
     ? provider.voices.map((v) => cloudVoiceId(provider, settings.cloudModel, v.name))
@@ -340,7 +343,9 @@ export const SpeechSettingsBlock: React.FC<{ onPickSample?: (text: string) => vo
   return (
     <div className="flex flex-col gap-2">
       <div role="group" aria-label={d.engine} className="flex items-center gap-1 p-1 rounded-full" style={inputStyle}>
-        {ENGINE_ITEMS.map((item) => {
+        {(engine.nimiMode
+          ? [{ id: 'browser' as const, label: d.engineBrowser }, ...(speechSlot ? [{ id: 'nimi' as const, label: 'Nimi' }] : [])]
+          : ENGINE_ITEMS.map(item => ({ id: item.id, label: d[item.labelKey] }))).map((item) => {
           const active = settings.engine === item.id;
           return (
             <button
@@ -356,13 +361,13 @@ export const SpeechSettingsBlock: React.FC<{ onPickSample?: (text: string) => vo
                   : 'var(--md-sys-color-on-surface-variant)',
               }}
             >
-              {d[item.labelKey]}
+              {item.label}
             </button>
           );
         })}
       </div>
 
-      {!isCloud && (
+      {settings.engine === 'browser' && (
         <label className="flex flex-col gap-1">
           <span className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)]">
             {d.voice}
@@ -389,6 +394,12 @@ export const SpeechSettingsBlock: React.FC<{ onPickSample?: (text: string) => vo
         </label>
       )}
 
+      {settings.engine === 'nimi' && <div>{speechSlot}<p className="text-xs">{{
+        'zh-CN': '文字会发送给所选语音模型，可能产生费用。', 'zh-TW': '文字會傳送給所選語音模型，可能產生費用。',
+        en: 'Your text is sent to the selected speech model and may incur a charge.',
+        ja: 'テキストを選択した音声モデルへ送信します。料金が発生する場合があります。',
+        ko: '텍스트가 선택한 음성 모델로 전송되며 요금이 발생할 수 있습니다.',
+      }[locale]}</p></div>}
       {isCloud && (
         <div className="flex flex-col gap-1.5">
           <span className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)]">
@@ -521,7 +532,7 @@ export const SpeechSettingsBlock: React.FC<{ onPickSample?: (text: string) => vo
         </div>
       )}
 
-      <StudioSlider
+      {settings.engine !== 'nimi' && <StudioSlider
         label={d.rate}
         value={settings.rate}
         min={0.6}
@@ -530,7 +541,7 @@ export const SpeechSettingsBlock: React.FC<{ onPickSample?: (text: string) => vo
         defaultValue={1}
         unit="×"
         onChange={(v) => engine.updateSettings({ rate: v })}
-      />
+      />}
 
       <StudioSlider
         label={d.lipSpeed}
@@ -543,7 +554,7 @@ export const SpeechSettingsBlock: React.FC<{ onPickSample?: (text: string) => vo
         onChange={(v) => engine.updateSettings({ lipSpeed: v })}
       />
 
-      {!isCloud && (
+      {settings.engine === 'browser' && (
         <StudioSlider
           label={d.pitch}
           value={settings.pitch}
@@ -582,7 +593,7 @@ export const SpeechPanel: React.FC = () => {
 
   const { settings, status, error, browserAvailable } = state;
   const busy = status === 'preparing' || status === 'speaking';
-  const isCloud = settings.engine === 'cloud';
+  const usesBrowser = settings.engine === 'browser';
 
   const handleSpeak = (): void => {
     if (!text.trim() || busy) return;
@@ -595,16 +606,17 @@ export const SpeechPanel: React.FC = () => {
       if (error.code === 'config') return d.configMissing;
       const status = /^HTTP \d{3}$/.test(error.message) ? ' · ' + error.message : '';
       if (error.code === 'auth') return d.authFailed + status;
-      return isCloud ? d.cloudFailed + status : d.browserFailed;
+      if (settings.engine === 'nimi') return error.message || d.cloudFailed;
+      return settings.engine === 'cloud' ? d.cloudFailed + status : d.browserFailed;
     }
     if (status === 'speaking') return d.speaking;
     if (status === 'preparing') return d.preparing;
-    if (!isCloud && !browserAvailable) return d.unsupported;
+    if (usesBrowser && !browserAvailable) return d.unsupported;
     return d.idle;
   })();
 
   const statusColor =
-    error || (!isCloud && !browserAvailable)
+    error || (usesBrowser && !browserAvailable)
       ? 'var(--md-sys-color-error)'
       : status === 'speaking'
         ? 'var(--md-sys-color-primary)'

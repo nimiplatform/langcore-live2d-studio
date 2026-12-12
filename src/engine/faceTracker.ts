@@ -1,6 +1,7 @@
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import type { FaceTrackingConfig, ParamId, ParamValues, TrackingTelemetry } from '../types/live2d.ts';
 import { OneEuroFilter } from './bezierWarp.ts';
+import { openTrackingCamera } from './openTrackingCamera.ts';
 import { computeEyeAndGazeParams } from './petFaceCompensation.ts';
 
 interface CalibrationOffsets {
@@ -128,15 +129,9 @@ export class WebcamFaceTracker {
         throw new Error(unsupportedMessage);
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-          facingMode: 'user',
-          frameRate: { ideal: 30 },
-        },
-        audio: false,
-      });
+      const stream = await openTrackingCamera(
+        navigator.mediaDevices, navigator.permissions, () => session === this.sessionSeq,
+      );
       if (session !== this.sessionSeq) {
         stream.getTracks().forEach((track) => track.stop());
         return;

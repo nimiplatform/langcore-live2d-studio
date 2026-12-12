@@ -1,4 +1,4 @@
-import { ByteWriter, crc32 } from './binary';
+import { ByteWriter, crc32 } from './binary.ts';
 
 export interface ZipEntry {
   /** Forward-slash path inside the archive (UTF-8). */

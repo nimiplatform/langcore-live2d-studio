@@ -1,5 +1,6 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { useStudioPreferences, type StudioPreferences } from './studioPreferences';
 import {
   Eye,
   EyeOff,
@@ -49,6 +50,7 @@ import {
   registerRemoteCharacterPacks,
   resolvePackCopy,
   resolvePropLabel,
+  subscribeCharacterPacks,
   unregisterRemoteCharacterPacks,
 } from './characters/registry';
 import { parseRigManifest } from './characters/parseRig';
@@ -103,7 +105,7 @@ import { CubismExportDialog, type CubismExportSummary } from './components/Cubis
 import { PrivacyConfirmDialog } from './components/PrivacyConfirmDialog';
 import { CUBISM_EXPORT_COPY } from './export/cubismPrompt';
 import { ShortcutHelpModal } from './components/ShortcutHelpModal';
-import { REGION_FEEDBACK_COPY, RegionFeedback } from './components/RegionFeedback';
+import { REGION_FEEDBACK_COPY, RegionFeedback, type DirectorFeedback } from './components/RegionFeedback';
 import { StudioQuickActions } from './components/StudioQuickActions';
 import { StudioTools, QQGroupDialog, WeChatContactDialog, ShareFallback } from './components/StudioTools';
 import { StudioTour, TourInvite, TOUR_DONE_KEY } from './components/StudioTour';
@@ -268,7 +270,6 @@ const IPHONE_IP_STORAGE_KEY = 'live2d-studio-iphone-ip';
 const TRACKING_SOURCE_STORAGE_KEY = 'live2d-studio-tracking-source';
 const MAX_HISTORY = 30;
 
-const speechEngine = getSpeechEngine();
 const speechMouth: MouthShape = { open: 0, form: 0.25, funnel: 0, pucker: 0 };
 const petSpeechMouth: MouthShape = { open: 0, form: 0.25, funnel: 0, pucker: 0 };
 
@@ -465,9 +466,9 @@ function parseInitialQuery() {
   };
 }
 
-function loadStoredWornAccessories(): WornAccessory[] {
+function loadStoredWornAccessories(preferences: StudioPreferences): WornAccessory[] {
   try {
-    return parseWorn(window.localStorage.getItem(WORN_STORAGE_KEY));
+    return parseWorn(preferences.getItem(WORN_STORAGE_KEY));
   } catch {
     return [];
   }
@@ -485,9 +486,28 @@ function applyAccessoryGeometry(
   }
 }
 
-export function App() {
+export interface CreationStage {
+  characterId: CharacterId | null;
+  version?: string;
+  enterBlankStage(): void;
+  stageCharacter(id: CharacterId, version?: string): Promise<void>;
+  captureStagePng(): Promise<Blob | null>;
+  feedback: DirectorFeedback | null;
+  clearFeedback(): void;
+}
+
+export function App({ createTab, hasLocalDevServices = true }: {
+  hasLocalDevServices?: boolean;
+  createTab?: { label: string; blankLabel: string; sendLabel: string; render(stage: CreationStage): React.ReactNode };
+} = {}) {
+  const [stageMode, setStageMode] = useState<'blank' | 'character'>('character');
+  const blank = stageMode === 'blank';
+  const [feedback, setFeedback] = useState<DirectorFeedback | null>(null);
+  const activating = useRef<{ id: CharacterId; version?: string; resolve(): void; reject(error: unknown): void } | null>(null);
+  const preferences = useStudioPreferences();
+  const speechEngine = getSpeechEngine();
   const { locale, t, getPartLabel } = useI18n();
-  const onlineCount = useOnlineCount();
+  const onlineCount = useOnlineCount(hasLocalDevServices);
   const onlineLabel = onlineCount == null ? null : t.onlineCount.replace('{n}', String(onlineCount));
   const extras = useStudioExtras(locale);
   const initialQueryRef = useLazyRef(parseInitialQuery);
@@ -531,7 +551,7 @@ export function App() {
   const [trackingSource, setTrackingSource] = useState<TrackingSource>(() => {
     let savedSource: string | null = null;
     try {
-      savedSource = window.localStorage.getItem(TRACKING_SOURCE_STORAGE_KEY);
+      savedSource = preferences.getItem(TRACKING_SOURCE_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
@@ -548,7 +568,7 @@ export function App() {
   const [iphoneStatus, setIphoneStatus] = useState<IPhoneBridgeStatus>(INITIAL_IPHONE_STATUS);
   const [iphoneIpInput, setIphoneIpInput] = useState<string>(() => {
     try {
-      return window.localStorage.getItem(IPHONE_IP_STORAGE_KEY) ?? '';
+      return preferences.getItem(IPHONE_IP_STORAGE_KEY) ?? '';
     } catch {
       return '';
     }
@@ -628,7 +648,7 @@ export function App() {
   const [stageCast, setStageCast] = useState<StageCast>(
     () =>
       initialQueryRef.current.cast ??
-      (initialQueryRef.current.obsMode ? null : loadStoredCast()) ??
+      (initialQueryRef.current.obsMode ? null : loadStoredCast(preferences)) ??
       createSoloCast()
   );
   const stageCastRef = useRef(stageCast);
@@ -640,13 +660,13 @@ export function App() {
   const [activeAccessoryRepo, setActiveAccessoryRepo] = useState<string>(() => {
     if (initialQueryRef.current.accessoriesRepo) return initialQueryRef.current.accessoriesRepo;
     try {
-      const saved = window.localStorage.getItem(ACCESSORY_REPO_STORAGE_KEY);
+      const saved = preferences.getItem(ACCESSORY_REPO_STORAGE_KEY);
       return parseGitHubRepoSpec(saved)?.spec ?? '';
     } catch {
       return '';
     }
   });
-  const [wornAccessories, setWornAccessories] = useState<WornAccessory[]>(loadStoredWornAccessories);
+  const [wornAccessories, setWornAccessories] = useState<WornAccessory[]>(() => loadStoredWornAccessories(preferences));
   const wornAccessoriesRef = useRef(wornAccessories);
   wornAccessoriesRef.current = wornAccessories;
   const [loadedPackages, setLoadedPackages] = useState<LoadedGitHubPackage[]>([]);
@@ -708,7 +728,7 @@ export function App() {
     panY: 0,
   }));
   useEffect(() => {
-    if (!isObsMode) storeCast(stageCast);
+    if (!isObsMode) storeCast(stageCast, preferences);
   }, [isObsMode, stageCast]);
   // Fit newly arranged groups, but leave custom framing and explicit link coordinates alone.
   const castGuestCount = stageCast.guests.length;
@@ -878,12 +898,16 @@ export function App() {
   activeVowelRef.current = activeVowelId;
 
   const selection = resolveCharacterSelection(targetCharacterId, shownCharacterId, loadError !== null);
-  const { isInitialLoading, isSwitchingCharacter } = selection;
-  const requestedPack = useMemo(
-    () => findCharacterPack(targetCharacterId) ?? getCharacterPack(DEFAULT_CHARACTER_ID),
-    [targetCharacterId]
+  const isInitialLoading = !blank && selection.isInitialLoading;
+  const isSwitchingCharacter = !blank && selection.isSwitchingCharacter;
+  const requestedPack = useSyncExternalStore(
+    subscribeCharacterPacks,
+    () => findCharacterPack(targetCharacterId) ?? getCharacterPack(DEFAULT_CHARACTER_ID)
   );
-  const activePack = findCharacterPack(selection.activeId) ?? requestedPack;
+  const activePack = useSyncExternalStore(
+    subscribeCharacterPacks,
+    () => findCharacterPack(selection.activeId) ?? requestedPack
+  );
   const activeCopy = useMemo(() => resolvePackCopy(activePack, locale), [activePack, locale]);
   const capabilities = manifest?.capabilities ?? EMPTY_CAPABILITIES;
   const outfitAccessoryIds = useMemo(
@@ -1073,7 +1097,7 @@ export function App() {
   );
 
   useEffect(() => {
-    if (isObsMode) return;
+    if (!hasLocalDevServices || isObsMode) return;
     let cancelled = false;
 
     void fetchPetStatus().then((status) => {
@@ -1132,7 +1156,7 @@ export function App() {
       petSocketRef.current?.dispose();
       petSocketRef.current = null;
     };
-  }, [isObsMode, restorePrivacyMode]);
+  }, [hasLocalDevServices, isObsMode, restorePrivacyMode]);
 
   useEffect(() => {
     const wasOpen = prevPetOpenForSyncRef.current;
@@ -1280,6 +1304,7 @@ export function App() {
     }
     return () => {
       window.clearTimeout(toastTimerRef.current);
+      activating.current?.reject(new DOMException('Stage closed', 'AbortError'));
       rendererRef.current?.dispose();
       rendererRef.current = null;
       cameraStartRef.current = null;
@@ -1291,12 +1316,43 @@ export function App() {
     };
   }, [audioRef, gyroTrackerRef, trackerRef]);
 
+  const enterBlankStage = useCallback(() => {
+    setStageMode('blank');
+    setFeedback(null);
+    setCastPanelOpen(false);
+    setRegionFeedbackOpen(false);
+  }, []);
+  const stageCharacter = useCallback((id: CharacterId, version?: string) => {
+    activating.current?.reject(new DOMException('Stage changed', 'AbortError'));
+    setTargetCharacterId(id);
+    setStageMode('character');
+    setContextRestoreTick(n => n + 1);
+    return new Promise<void>((resolve, reject) => { activating.current = { id, version, resolve, reject }; });
+  }, []);
+
   // Load or hot-swap active Live2D character rig
   useEffect(() => {
+    if (blank || (activating.current && activating.current.id !== targetCharacterId)) {
+      activating.current?.reject(new DOMException('Stage changed', 'AbortError'));
+      activating.current = null;
+    }
+    if (blank) {
+      rendererRef.current?.clear();
+      baseManifestRef.current = null;
+      setManifest(null);
+      setShownCharacterId(null);
+      setLoadError(null);
+      setPartStates({});
+      physicsRef.current.reset();
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      syncHistoryMeta();
+      return;
+    }
     // Cancelling a pending or failed swap keeps the loaded rig, edits and history intact.
     const resume = resumeLoadedRig.current;
     resumeLoadedRig.current = null;
-    if (resume === targetCharacterId && baseManifestRef.current?.packId === resume) return;
+    if (!activating.current && resume === targetCharacterId && baseManifestRef.current?.packId === resume) return;
     const foundPack = findCharacterPack(targetCharacterId);
     if (!foundPack) {
       if (targetCharacterId !== DEFAULT_CHARACTER_ID) {
@@ -1408,16 +1464,23 @@ export function App() {
           redoStackRef.current = [];
           syncHistoryMeta();
           setShownCharacterId(pack.id);
+          const pending = activating.current;
+          if (pending && pending.id === pack.id && (!pending.version || pending.version === data.version)) {
+            activating.current = null;
+            pending.resolve();
+          }
         }
       } catch (err) {
         if (!controller.signal.aborted) {
+          activating.current?.reject(err);
+          activating.current = null;
           setLoadError(err instanceof Error ? err.message : String(err));
         }
       }
     }
     void loadCharacter();
     return () => controller.abort();
-  }, [contextRestoreTick, isObsMode, physicsRef, showToast, syncHistoryMeta, targetCharacterId]);
+  }, [blank, contextRestoreTick, isObsMode, physicsRef, requestedPack, showToast, syncHistoryMeta, targetCharacterId]);
 
   useEffect(() => {
     if (pendingSwitch.current !== shownCharacterId || !shownCharacterId || shownCharacterId !== targetCharacterId || loadError) return;
@@ -1487,12 +1550,17 @@ export function App() {
 
     if (!isObsMode) {
       try {
-        window.localStorage.setItem(WORN_STORAGE_KEY, serializeWorn(wornAccessories));
+        preferences.setItem(WORN_STORAGE_KEY, serializeWorn(wornAccessories));
       } catch {
         /* storage blocked: accessories last for this visit only */
       }
     }
   }, [isObsMode, rendererRef, wornAccessories]);
+
+  useEffect(() => () => {
+    for (const url of wornBlobUrlsRef.current) URL.revokeObjectURL(url);
+    wornBlobUrlsRef.current.clear();
+  }, []);
 
   const loadGitHubPackageRepo = useCallback(
     async (
@@ -1506,7 +1574,7 @@ export function App() {
       setPackageError(null);
       try {
         const pkg = await fetchGitHubPackage(rawSpec, undefined, signal);
-        if (signal?.aborted) return false;
+        if (signal?.aborted || preferences.signal?.aborted) return false;
         if (pkg.characters.length > 0) {
           registerRemoteCharacterPacks(pkg.characters);
           if (opts?.autoSelectCharacter) {
@@ -1600,12 +1668,12 @@ export function App() {
       setLoadedPackages((prev) => prev.filter((p) => p.repo.spec !== repoSpec));
       setActiveAccessoryRepo((prev) => resolveAccessoryRepoAfterUnload(prev, repoSpec));
       clearStoredAccessoryRepoOnUnload(
-        () => window.localStorage,
+        () => preferences,
         ACCESSORY_REPO_STORAGE_KEY,
         repoSpec,
         (raw) => parseGitHubRepoSpec(raw)?.spec ?? null
       );
-      clearRepoPluginStorage(() => window.localStorage, repoSpec);
+      clearRepoPluginStorage(() => preferences, repoSpec);
       setActiveSandboxPlugins((prev) => {
         const kept: ActiveSandboxPluginInstance[] = [];
         for (const inst of prev) {
@@ -1628,7 +1696,7 @@ export function App() {
       );
       unregisterRemoteCharacterPacks(repoSpec);
     },
-    []
+    [preferences]
   );
 
   // Auto-load GitHub packages from `?pkg=owner/repo` and legacy `?accessories=owner/repo` once on mount.
@@ -1641,14 +1709,14 @@ export function App() {
 
   // The OBS / stream window mirrors what the studio tab is wearing (localStorage fallback when WS mirror is offline).
   useEffect(() => {
-    if (!isObsMode) return;
+    if (!isObsMode || !hasLocalDevServices) return;
     const onStorage = (e: StorageEvent) => {
       if (obsStudioConnectedRef.current) return;
       if (e.key === WORN_STORAGE_KEY) setWornAccessories(parseWorn(e.newValue));
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [isObsMode]);
+  }, [hasLocalDevServices, isObsMode]);
 
   useEffect(() => {
     rendererRef.current?.updatePartState(partStates);
@@ -2354,22 +2422,24 @@ export function App() {
 
   const handleSelectCharacter = useCallback(
     (id: CharacterId) => {
-      if (id === targetCharacterId) {
+      if (!blank && id === targetCharacterId) {
         if (loadError) retryCharacterLoad();
         return;
       }
       const nextPack = findCharacterPack(id);
       if (!nextPack) return;
+      setStageMode('character');
+      setFeedback(null);
       window.clearTimeout(toastTimerRef.current);
       setToast(null);
       // Selecting the visible pack cancels a pending or failed replacement in place.
-      const resume = nextPack.id === shownCharacterId;
+      const resume = !blank && nextPack.id === shownCharacterId;
       resumeLoadedRig.current = resume ? nextPack.id : null;
       pendingSwitch.current = resume ? null : nextPack.id;
       setTargetCharacterId(nextPack.id);
       setLoadError(null);
     },
-    [targetCharacterId, shownCharacterId, loadError, retryCharacterLoad]
+    [blank, targetCharacterId, shownCharacterId, loadError, retryCharacterLoad]
   );
 
   const handleChangeRenderOptions = useCallback((patch: Partial<RenderOptions>) => {
@@ -2391,7 +2461,7 @@ export function App() {
         shouldPromptBeforeDisablingPrivacy({
           currentPrivacyMode: trackingConfigRef.current.privacyMode,
           requestedPrivacyMode: patch.privacyMode,
-          warnDismissed: readPrivacyWarnDismissed(),
+          warnDismissed: readPrivacyWarnDismissed(preferences),
         })
       ) {
         setPrivacyConfirmOpen(true);
@@ -2409,7 +2479,7 @@ export function App() {
   const handleConfirmPrivacyOff = useCallback(
     (dontShowAgain: boolean) => {
       if (dontShowAgain) {
-        writePrivacyWarnDismissed();
+        writePrivacyWarnDismissed(preferences);
       }
       setPrivacyConfirmOpen(false);
       applyTrackingConfigPatch({ privacyMode: false });
@@ -2543,7 +2613,7 @@ export function App() {
       trackingSourceRef.current = src;
       setTrackingSource(src);
       try {
-        window.localStorage.setItem(TRACKING_SOURCE_STORAGE_KEY, src);
+        preferences.setItem(TRACKING_SOURCE_STORAGE_KEY, src);
       } catch {
         // ignore storage errors
       }
@@ -3039,7 +3109,7 @@ export function App() {
       return;
     }
     try {
-      window.localStorage.setItem(IPHONE_IP_STORAGE_KEY, cleanIp);
+      preferences.setItem(IPHONE_IP_STORAGE_KEY, cleanIp);
     } catch {
       // ignore storage errors
     }
@@ -3177,7 +3247,7 @@ export function App() {
   }, [copyStudioLink, t.copyObsUrl, t.toastObsUrlCopied, activePack.id]);
 
   // Probe & subscribe to the local Vite iPhone UDP -> SSE bridge (gracefully skipped on static hosts)
-  const shouldProbeBridge = isObsMode || effectiveTrackingSource === 'iphone' || isLocalBridgeHost();
+  const shouldProbeBridge = hasLocalDevServices && (isObsMode || effectiveTrackingSource === 'iphone' || isLocalBridgeHost());
   useEffect(() => {
     if (!shouldProbeBridge) return;
     let cancelled = false;
@@ -3453,7 +3523,7 @@ export function App() {
     let sock: ObsBridgeSocket | null = null;
 
     async function initObsBridge() {
-      if (!isLocalBridgeHost()) {
+      if (!hasLocalDevServices || !isLocalBridgeHost()) {
         setObsBridgeStatus(UNAVAILABLE_OBS_STATUS);
         setObsBridgeChecked(true);
         return;
@@ -3554,7 +3624,7 @@ export function App() {
         clearObsSentAccessoryCache();
       }
     };
-  }, [clearCamera, isObsMode, trackerRef]);
+  }, [clearCamera, hasLocalDevServices, isObsMode, trackerRef]);
 
   // Push discrete Studio stage changes to the local OBS bridge cache/clients
   useEffect(() => {
@@ -3633,7 +3703,7 @@ export function App() {
   // When OBS is actively mirrored by Studio (or still probing the OBS bridge), let Studio be
   // the sole Agent Driver client so speech/audio never double-plays across both pages.
   useEffect(() => {
-    if (isObsMode && (!obsBridgeChecked || obsStudioConnected)) {
+    if (!hasLocalDevServices || (isObsMode && (!obsBridgeChecked || obsStudioConnected))) {
       return;
     }
     const engine = new AgentDriverEngine({
@@ -3695,24 +3765,17 @@ export function App() {
         agentDriverRef.current = null;
       }
     };
-  }, [isObsMode, manualParamsRef, obsBridgeChecked, obsStudioConnected, pushSharedControl]);
+  }, [hasLocalDevServices, isObsMode, manualParamsRef, obsBridgeChecked, obsStudioConnected, pushSharedControl]);
 
   useEffect(() => {
     agentDriverRef.current?.notifyCapabilitiesChanged();
   }, [activePack.id, partStates]);
 
-  const handleSnapshot = useCallback(() => {
+  const captureStagePng = useCallback(async (): Promise<Blob | null> => {
     const dataUrl = rendererRef.current?.captureSnapshot();
     const mainCanvas = canvasRef.current;
-    if (!dataUrl || !mainCanvas) return showToast(t.snapshotFailed);
-    const filename = `${activePack.id}-live2d-${Date.now()}.png`;
-    const download = (href: string) => {
-      const a = document.createElement('a');
-      a.href = href;
-      a.download = filename;
-      a.click();
-      showToast(t.toastSnapshotSaved);
-    };
+    if (!dataUrl || !mainCanvas || !manifest || blank || isSwitchingCharacter) return null;
+    const png = (canvas: HTMLCanvasElement) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
     const backdropUrl = visibleStageTheme
       ? visibleStageTheme.backgroundImageUrl
       : renderOptions.backgroundStyle === 'image' ? renderOptions.backgroundImageUrl : null;
@@ -3722,61 +3785,65 @@ export function App() {
       : renderOptions.backgroundStyle === 'md3'
       ? findMd3Backdrop(renderOptions.backgroundColorId)?.color
       : renderOptions.backgroundStyle === 'chroma' ? '#00b140' : undefined;
-    if (!solid && !backdropUrl && guests.length === 0) {
-      download(dataUrl);
-      return;
+    if (!solid && !backdropUrl && guests.length === 0) return png(mainCanvas);
+    let backdrop: HTMLImageElement | null = null;
+    if (backdropUrl) {
+      backdrop = new Image();
+      backdrop.crossOrigin = 'anonymous';
+      backdrop.src = backdropUrl;
+      const loaded = await backdrop.decode().then(() => true, () => false);
+      if (!loaded) return null;
     }
-    // Every actor canvas covers the whole stage at the same pixel size, so they stack 1:1.
-    const compose = (backdrop: HTMLImageElement | null) => {
-      const out = document.createElement('canvas');
-      out.width = mainCanvas.width;
-      out.height = mainCanvas.height;
-      const ctx = out.getContext('2d');
-      if (!ctx) return showToast(t.snapshotFailed);
-      if (solid) {
-        ctx.fillStyle = solid;
-        ctx.fillRect(0, 0, out.width, out.height);
+    if (manifestRef.current !== manifest) return null;
+    const out = document.createElement('canvas');
+    out.width = mainCanvas.width;
+    out.height = mainCanvas.height;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+    if (solid) {
+      ctx.fillStyle = solid;
+      ctx.fillRect(0, 0, out.width, out.height);
+    }
+    if (backdrop && backdrop.width > 0 && backdrop.height > 0) {
+      const scale = Math.max(out.width / backdrop.width, out.height / backdrop.height);
+      const w = backdrop.width * scale;
+      const h = backdrop.height * scale;
+      ctx.drawImage(backdrop, (out.width - w) / 2, (out.height - h) / 2, w, h);
+    }
+    const drawGuests = (front: boolean) => {
+      for (const guest of guests) {
+        if (guest.front !== front) continue;
+        const el = stageRef.current?.querySelector<HTMLCanvasElement>(
+          `canvas[data-stage-guest="${guest.key}"]`
+        );
+        if (el && el.width > 0 && el.height > 0) ctx.drawImage(el, 0, 0, out.width, out.height);
       }
-      if (backdrop && backdrop.width > 0 && backdrop.height > 0) {
-        const scale = Math.max(out.width / backdrop.width, out.height / backdrop.height);
-        const w = backdrop.width * scale;
-        const h = backdrop.height * scale;
-        ctx.drawImage(backdrop, (out.width - w) / 2, (out.height - h) / 2, w, h);
-      }
-      const drawGuests = (front: boolean) => {
-        for (const guest of guests) {
-          if (guest.front !== front) continue;
-          const el = stageRef.current?.querySelector<HTMLCanvasElement>(
-            `canvas[data-stage-guest="${guest.key}"]`
-          );
-          if (el && el.width > 0 && el.height > 0) ctx.drawImage(el, 0, 0, out.width, out.height);
-        }
-      };
-      drawGuests(false);
-      ctx.drawImage(mainCanvas, 0, 0);
-      drawGuests(true);
-      download(out.toDataURL('image/png'));
     };
-    if (!backdropUrl) {
-      compose(null);
-      return;
-    }
-    const backdrop = new Image();
-    backdrop.crossOrigin = 'anonymous';
-    backdrop.onload = () => compose(backdrop);
-    backdrop.onerror = () => showToast(t.snapshotFailed);
-    backdrop.src = backdropUrl;
+    drawGuests(false);
+    ctx.drawImage(mainCanvas, 0, 0);
+    drawGuests(true);
+    return png(out);
   }, [
-    activePack.id,
-    visibleStageTheme,
+    blank,
+    isSwitchingCharacter,
+    manifest,
+    renderOptions.backgroundColorId,
     renderOptions.backgroundImageUrl,
     renderOptions.backgroundStyle,
-    showToast,
     stageCast.guests,
-    renderOptions.backgroundColorId,
-    t.snapshotFailed,
-    t.toastSnapshotSaved,
+    visibleStageTheme,
   ]);
+
+  const handleSnapshot = useCallback(async () => {
+    const image = await captureStagePng();
+    if (!image) return showToast(t.snapshotFailed);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(image);
+    a.download = `${activePack.id}-live2d-${Date.now()}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    showToast(t.toastSnapshotSaved);
+  }, [activePack.id, captureStagePng, showToast, t.snapshotFailed, t.toastSnapshotSaved]);
 
   const handleExportRigJson = useCallback(() => {
     if (!manifest) return;
@@ -3981,7 +4048,7 @@ export function App() {
     setCastPanelOpen(false);
     setAccessoryPanelOpen(false);
     setRegionFeedbackOpen(false);
-    if (isMobileRef.current) setMobileSheet(tab);
+    if (isMobileRef.current) setMobileSheet(tab === 'create' ? null : tab);
     else {
       setInspectorOpen(true);
       setInspectorTab(tab);
@@ -4025,11 +4092,11 @@ export function App() {
     setTourOpen(false);
     if (!markDone) return;
     try {
-      window.localStorage.setItem(TOUR_DONE_KEY, '1');
+      preferences.setItem(TOUR_DONE_KEY, '1');
     } catch {
       // ignore
     }
-  }, []);
+  }, [preferences]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -4415,7 +4482,7 @@ export function App() {
 
   const desktopChromeOff = chromeHidden || (holoCardOpen && holoCardSettings.immersive);
   const mobileChromeOff = chromeHidden || mobileFeedback;
-  const canGiveFeedback = !miniStageOpen && !petStatus.open && !holoCardOpen;
+  const canGiveFeedback = !blank && !miniStageOpen && !petStatus.open && !holoCardOpen;
   const weChatButton = (
     <button type="button" className="wechat-contact md3-interactive" onClick={handleOpenWeChat}
       aria-haspopup="dialog" data-tooltip={t.weChatTitle} aria-label={t.weChatLabel}>
@@ -4457,9 +4524,10 @@ export function App() {
         <div inert={desktopChromeOff} aria-hidden={desktopChromeOff} className={desktopChromeOff ? 'chrome-off' : 'contents'}>
         <>
           <TopToolbar
+            scrollable={!!createTab}
             quickActions={quickActions}
             weChatButton={weChatButton}
-            activeCharacterId={activePack.id}
+            activeCharacterId={blank ? null : activePack.id}
             onSelectCharacter={handleSelectCharacter}
             characterLoading={isSwitchingCharacter}
             onOpenTools={handleOpenTools}
@@ -4504,7 +4572,7 @@ export function App() {
                 onSelectExpression={handleSelectExpression}
                 activeVowelId={activeVowelId}
                 onSelectVowel={handleSelectVowel}
-                characterProps={activePack.props}
+                characterProps={blank ? [] : activePack.props}
                 partStates={partStates}
                 onToggleProp={handleToggleProp}
                 onToggleAllProps={handleToggleAllProps}
@@ -4539,6 +4607,10 @@ export function App() {
               />
 
               <InspectorPanel
+                createTab={createTab && { label: createTab.label, render: () => createTab.render({
+                  characterId: blank ? null : targetCharacterId, version: manifest?.version, enterBlankStage, stageCharacter,
+                  captureStagePng, feedback, clearFeedback: () => setFeedback(null),
+                }) }}
                 revealGroup={parameterTarget?.group}
                 open={inspectorOpen}
                 onToggleOpen={handleToggleInspector}
@@ -4575,11 +4647,11 @@ export function App() {
           quickActions={quickActions}
           weChatButton={weChatButton}
           revealGroup={parameterTarget?.group}
-          activeCharacterId={activePack.id}
+          activeCharacterId={blank ? null : activePack.id}
           onSelectCharacter={handleSelectCharacter}
           characterLoading={isSwitchingCharacter}
           capabilities={capabilities}
-          characterProps={activePack.props}
+          characterProps={blank ? [] : activePack.props}
           onToggleProp={handleToggleProp}
           onToggleAllProps={handleToggleAllProps}
           outfitAccessoryIds={outfitAccessoryIds}
@@ -4652,23 +4724,24 @@ export function App() {
         onTouchEnd={handleStageTouchEnd}
         onTouchCancel={handleStageTouchEnd}
       >
+        {blank && <div className="absolute pointer-events-none max-w-64 text-center text-sm opacity-70">{createTab?.blankLabel}</div>}
         {stageCast.guests.map((guest) => (
           <GuestActorCanvas
             key={`${guest.key}:${guestRetries[guest.key] ?? 0}`}
             actor={guest}
             registry={guestRuntimesRef.current}
-            hidden={petStatus.open || miniStageOpen || holoCardOpen || mobileFeedback}
+            hidden={blank || petStatus.open || miniStageOpen || holoCardOpen || mobileFeedback}
             onError={handleGuestLoadError}
           />
         ))}
         <canvas
           ref={canvasRef}
           className={`w-full h-full block relative z-10 stage-canvas-transition ${
-            petStatus.open || miniStageOpen || holoCardOpen ? 'opacity-0 pointer-events-none' : ''
+            blank || petStatus.open || miniStageOpen || holoCardOpen ? 'opacity-0 pointer-events-none' : ''
           }`}
           style={{
             opacity:
-              petStatus.open || miniStageOpen || holoCardOpen
+              blank || petStatus.open || miniStageOpen || holoCardOpen
                 ? 0
                 : isSwitchingCharacter
                   ? 0.65
@@ -4776,8 +4849,16 @@ export function App() {
           </div>
         )}
 
-        {!isObsMode && !petStatus.open && (
+        {!blank && !isObsMode && !petStatus.open && (
           <RegionFeedback
+            sendLabel={createTab?.sendLabel}
+            onSendToDirector={createTab && !isMobile ? payload => {
+              const current = manifestRef.current;
+              if (current?.packId !== payload.characterId || current.version !== payload.version) return;
+              setFeedback(payload);
+              setInspectorOpen(true);
+              setInspectorTab('create');
+            } : undefined}
             active={regionFeedbackOpen && !chromeHidden}
             onClose={closeRegionFeedback}
             canvasRef={canvasRef}
@@ -5073,7 +5154,7 @@ export function App() {
 
       {!isObsMode && !chromeHidden && !petStatus.open && !holoCardOpen && (
         <StageCastPanel
-          open={castPanelOpen}
+          open={!blank && castPanelOpen}
           onClose={handleCloseCastPanel}
           cast={stageCast}
           mainCharacterId={activePack.id}
@@ -5287,7 +5368,7 @@ export function App() {
           onFeedback={canGiveFeedback ? openFeedback : undefined}
           activeExpressionId={activeExpressionId}
           onSelectExpression={handleSelectExpression}
-          characterProps={activePack.props}
+          characterProps={blank ? [] : activePack.props}
           partStates={partStates}
           onToggleProp={handleToggleProp}
           onToggleAllProps={handleToggleAllProps}
@@ -5379,7 +5460,7 @@ export function App() {
         <StudioTour open={tourOpen} isMobile={isMobile} onClose={handleCloseTour} />
       )}
 
-      {!isObsMode && !isInitialLoading && !loadError && !chromeHidden &&
+      {!isObsMode && !blank && !isInitialLoading && !loadError && !chromeHidden &&
         !regionFeedbackOpen && !holoCardOpen && !sarCardOpen && !tourOpen && !window.location.search && (
           <TourInvite onStart={handleReplayTour} />
         )}

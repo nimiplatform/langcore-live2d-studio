@@ -1098,6 +1098,26 @@ export class Live2DWebGLRenderer {
     this.resetGlStateCache();
   }
 
+  public clear(): void {
+    this.loadVersion++;
+    this.manifest = null;
+    this.anchors = null;
+    this.parts = [];
+    this.partMap = new Map();
+    this.allBangsParts = [];
+    this.exactBangsPart = null;
+    this.lashThroughParts = [];
+    this.browParts = [];
+    this.hasVisibleAnimatedProp = false;
+    if (this.contextLost) return;
+    const gl = this.gl;
+    this.setStencilTest(false);
+    this.setColorMask(true);
+    gl.clearStencil(0);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+  }
+
   public async loadRig(
     manifest: RigManifest,
     renderConfig: CharacterRenderConfig = DEFAULT_RENDER_CONFIG,
@@ -2822,8 +2842,8 @@ export class Live2DWebGLRenderer {
     if (!manifest || !anchors || this.parts.length === 0) return;
 
     const dpr = Math.min(this.canvas.ownerDocument.defaultView?.devicePixelRatio || window.devicePixelRatio || 1, 2);
-    const displayW = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
-    const displayH = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
+    const displayW = this.canvas.clientWidth > 0 ? Math.max(1, Math.floor(this.canvas.clientWidth * dpr)) : Math.max(1, this.canvas.width);
+    const displayH = this.canvas.clientHeight > 0 ? Math.max(1, Math.floor(this.canvas.clientHeight * dpr)) : Math.max(1, this.canvas.height);
     if (this.canvas.width !== displayW || this.canvas.height !== displayH) {
       this.canvas.width = displayW;
       this.canvas.height = displayH;

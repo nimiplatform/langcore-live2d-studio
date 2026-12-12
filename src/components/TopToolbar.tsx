@@ -29,7 +29,8 @@ import { OptionMenu, type MusicChoice } from './OptionMenu';
 import { SAR_CARD_COPY } from '../sarCard/sarCardI18n';
 
 interface TopToolbarProps {
-  activeCharacterId: CharacterId;
+  scrollable?: boolean;
+  activeCharacterId: CharacterId | null;
   onSelectCharacter: (id: CharacterId) => void;
   characterLoading?: boolean;
   quickActions: React.ReactNode;
@@ -135,6 +136,7 @@ const BG_CYCLE: Array<RenderOptions['backgroundStyle']> = ['studio', 'dark', 'tr
 
 export const TopToolbar: React.FC<TopToolbarProps> = React.memo(
   ({
+    scrollable,
     activeCharacterId,
     onSelectCharacter,
     characterLoading = false,
@@ -230,9 +232,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(
         className="studio-desktop-header fixed top-3 left-3 right-3 z-30 h-13 px-3 rounded-[18px] hig-material flex items-center justify-between gap-2"
       >
         {/* Left: Brand Link + Character Switcher Capsule */}
-        <div className="flex items-center gap-2 shrink-0 pl-1">
+        <div className={`flex items-center gap-2 pl-1 ${scrollable ? 'min-w-0' : 'shrink-0'}`}>
           <BrandLink />
           <CharacterSwitcher
+            scrollable={scrollable}
             activeCharacterId={activeCharacterId}
             onSelectCharacter={onSelectCharacter}
             loading={characterLoading}

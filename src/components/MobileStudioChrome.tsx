@@ -67,7 +67,7 @@ export type MobileSheetId =
   | null;
 
 interface MobileStudioChromeProps {
-  activeCharacterId: CharacterId;
+  activeCharacterId: CharacterId | null;
   onSelectCharacter: (id: CharacterId) => void;
   characterLoading?: boolean;
   capabilities: RigCapabilities;

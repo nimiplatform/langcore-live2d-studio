@@ -60,7 +60,16 @@ interface Note {
   zoom: number;
 }
 
+export interface DirectorFeedback {
+  characterId: string;
+  version: string;
+  image: Blob;
+  notes: { index: number; note: string; hitParts: string[]; pose: ParamValues; box: ModelRect }[];
+}
+
 interface RegionFeedbackProps {
+  onSendToDirector?: (feedback: DirectorFeedback) => void;
+  sendLabel?: string;
   mobile: boolean;
   active: boolean;
   onClose: () => void;
@@ -848,7 +857,7 @@ export const RegionFeedback: React.FC<RegionFeedbackProps> = ({
   characterName,
   locale,
   onToast,
-  onCountChange,
+  onCountChange, onSendToDirector, sendLabel,
 }) => {
   const copy = REGION_FEEDBACK_COPY[locale] ?? REGION_FEEDBACK_COPY.en;
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -902,7 +911,7 @@ export const RegionFeedback: React.FC<RegionFeedbackProps> = ({
   useEffect(() => {
     setRemovedNotes([]);
     clearAll();
-  }, [manifest?.packId, clearAll]);
+  }, [manifest?.packId, manifest?.version, clearAll]);
 
   useEffect(() => {
     if (!active) {
@@ -1120,6 +1129,20 @@ export const RegionFeedback: React.FC<RegionFeedbackProps> = ({
     setActiveId(notes[missing].id);
     onToast(copy.needComment(missing + 1));
     return false;
+  };
+
+  const sendToDirector = async () => {
+    if (!onSendToDirector || !manifest || !notes.length || !ensureComplete()) return;
+    const sheet = buildContactSheet({ manifest, characterName, notes, locale });
+    const image = sheet && await canvasToBlob(sheet);
+    if (!image) return onToast(copy.failed);
+    onSendToDirector({
+      image, characterId: manifest.packId, version: manifest.version,
+      notes: notes.map((n, i) => ({ index: i + 1, note: n.comment.trim(), box: n.box,
+        hitParts: keptHits(n).map(h => h.part.id), pose: n.params })),
+    });
+    clearAll();
+    onClose();
   };
 
   const handleCopyAll = async () => {
@@ -1659,6 +1682,8 @@ export const RegionFeedback: React.FC<RegionFeedbackProps> = ({
                 <span>{side.save}</span>
               </button>
             </div>
+            {onSendToDirector && <button type="button" className="md3-interactive h-9 rounded-full text-xs font-semibold disabled:opacity-40"
+              disabled={!notes.length} style={softButton} onClick={() => void sendToDirector()}>{sendLabel}</button>}
             <p className="text-[11px] leading-snug text-[var(--md-sys-color-on-surface-variant)]">{copy.pasteTip}</p>
           </div>
         </aside>,

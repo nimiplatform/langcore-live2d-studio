@@ -6,6 +6,7 @@ import {
   Layers,
   RotateCcw,
   Sliders,
+  Sparkles,
   Volume2,
   Wind,
 } from 'lucide-react';
@@ -27,8 +28,9 @@ import {
   filterParamDefinitionsForCapabilities,
 } from './studioPanelModel';
 
-export type InspectorTab = 'params' | 'parts' | 'physics' | 'speech';
+export type InspectorTab = 'params' | 'parts' | 'physics' | 'speech' | 'create';
 interface InspectorPanelProps {
+  createTab?: { label: string; render: () => React.ReactNode };
   open: boolean;
   onToggleOpen: () => void;
   tab: InspectorTab;
@@ -85,6 +87,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
     onToggleOpen,
     tab,
     onChangeTab,
+    createTab,
     capabilities,
     revealGroup,
     params,
@@ -124,8 +127,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
           { id: 'parts' as const, label: t.tabParts, icon: <Layers className="w-3 h-3" /> },
           { id: 'physics' as const, label: t.tabPhysics, icon: <Wind className="w-3 h-3" /> },
           { id: 'speech' as const, label: speechDict.tab, icon: <Volume2 className="w-3 h-3" /> },
+          ...(createTab ? [{ id: 'create' as const, label: createTab.label, icon: <Sparkles className="w-3 h-3" /> }] : []),
         ],
-      [speechDict.tab, t.tabParams, t.tabParts, t.tabPhysics]
+      [createTab, speechDict.tab, t.tabParams, t.tabParts, t.tabPhysics]
     );
     const activeTab = inspectorTabs.find((item) => item.id === tab) ?? inspectorTabs[0];
 
@@ -158,7 +162,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
       <>
         <aside
           data-tour="inspector"
-          className="fixed top-[76px] bottom-3 right-3 z-20 w-[312px] max-w-[calc(100vw-1.5rem)] rounded-[20px] hig-material flex flex-col overflow-hidden"
+          data-tab={tab}
+          className={`fixed top-[76px] bottom-3 right-3 z-20 ${tab === 'create' ? 'w-[360px]' : 'w-[312px]'} max-w-[calc(100vw-1.5rem)] rounded-[20px] hig-material flex flex-col overflow-hidden`}
         >
           {/* Segmented Inspector Tabs + Collapse Button */}
           <div
@@ -204,7 +209,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
           </div>
 
           {/* Tab Body */}
-          <div className="flex-1 overflow-y-auto studio-scroll p-3">
+          {tab === 'create' && createTab?.render()}
+          <div className={tab === 'create' ? 'hidden' : 'flex-1 overflow-y-auto studio-scroll p-3'}>
             {tab === 'params' && (
               <div className="flex flex-col gap-2">
                 {PARAM_GROUP_ORDER.map((groupId) => {

@@ -11,10 +11,11 @@ export const QQ_GROUP_URL = 'https://qm.qq.com/q/y1q9qcWsQa';
 export const DISCORD_URL = 'https://discord.gg/8xuhXXWG8';
 export const GITHUB_REPO_URL = 'https://github.com/Misakago/langcore-live2d-studio';
 
-export function useOnlineCount(): number | null {
+export function useOnlineCount(enabled = true): number | null {
   const [count, setCount] = useState<number | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     const id = getOrCreatePresenceId();
     const HEARTBEAT_MS = 90_000;
     const MIN_RESUME_GAP_MS = 20_000;
@@ -53,7 +54,7 @@ export function useOnlineCount(): number | null {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [enabled]);
 
   return count;
 }

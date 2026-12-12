@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Puzzle, X } from 'lucide-react';
+import { useStudioPreferences } from '../studioPreferences';
 import { useI18n } from '../i18n/translations';
 import { resolveLocalizedText, type LoadedSandboxPlugin } from '../packages/packageProtocol';
 import { EXTENSION_HUB_COPY } from '../packages/packageI18n';
@@ -35,6 +36,7 @@ const SandboxPluginFrame: React.FC<SandboxPluginFrameProps> = ({
   handlers,
   onStop,
 }) => {
+  const preferences = useStudioPreferences();
   const { locale } = useI18n();
   const copy = EXTENSION_HUB_COPY[locale];
   const { plugin, sourceCode } = instance;
@@ -97,10 +99,8 @@ const SandboxPluginFrame: React.FC<SandboxPluginFrameProps> = ({
       triggerExpression: (exprId) => handlersRef.current.triggerExpression(exprId),
       playTimeline: (k, kfs, loop) => handlersRef.current.playTimeline(k, kfs, loop),
       resizeWidget: (_k, width, height) => setSize({ width, height }),
-      storageGet: (prefix, key) =>
-        readScopedPluginStorage(() => window.localStorage, prefix, key),
-      storageSet: (prefix, key, value) =>
-        writeScopedPluginStorage(() => window.localStorage, prefix, key, value),
+      storageGet: (prefix, key) => readScopedPluginStorage(() => preferences, prefix, key),
+      storageSet: (prefix, key, value) => writeScopedPluginStorage(() => preferences, prefix, key, value),
     });
     dispatcherRef.current = dispatcher;
 
@@ -150,7 +150,7 @@ const SandboxPluginFrame: React.FC<SandboxPluginFrameProps> = ({
       }
       handlersRef.current.clearParams(plugin.key);
     };
-  }, [plugin]);
+  }, [plugin, preferences]);
 
   const displayName = resolveLocalizedText(plugin.name, plugin.names, locale);
   const effectiveUiMode = resolveEffectivePluginUiMode(plugin);

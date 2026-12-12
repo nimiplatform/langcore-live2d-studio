@@ -1,167 +1,5 @@
-import { parseCreator } from './creator';
-import type {
-  CharacterId,
-  CharacterPack,
-  CharacterPackCopy,
-  CharacterPropSpec,
-  PackLocale,
-  PropAttachAnchor,
-} from './types';
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-function asNonEmptyString(v: unknown, field: string): string {
-  if (typeof v !== 'string' || v.trim().length === 0) {
-    throw new Error(`Invalid character pack field "${field}"`);
-  }
-  return v;
-}
-
-function asNumber(v: unknown, field: string): number {
-  if (typeof v !== 'number' || !Number.isFinite(v)) {
-    throw new Error(`Invalid character pack numeric field "${field}"`);
-  }
-  return v;
-}
-
-function parseCopy(raw: unknown, field: string): CharacterPackCopy {
-  if (!isRecord(raw)) throw new Error(`Invalid i18n block "${field}"`);
-  return {
-    name: asNonEmptyString(raw.name, `${field}.name`),
-    studioTitle: asNonEmptyString(raw.studioTitle, `${field}.studioTitle`),
-    tagline: asNonEmptyString(raw.tagline, `${field}.tagline`),
-    featureHint: asNonEmptyString(raw.featureHint, `${field}.featureHint`),
-    keywords: asNonEmptyString(raw.keywords, `${field}.keywords`),
-  };
-}
-
-const VALID_PROP_ANCHORS = new Set<PropAttachAnchor>([
-  'head',
-  'head_float',
-  'hand_R',
-  'hand_L',
-  'shoulder_R',
-  'shoulder_L',
-]);
-
-function parsePropSpec(raw: unknown, field: string): CharacterPropSpec {
-  if (!isRecord(raw)) throw new Error(`Invalid prop spec "${field}"`);
-  const id = asNonEmptyString(raw.id, `${field}.id`);
-  const icon = asNonEmptyString(raw.icon, `${field}.icon`);
-  const attachRaw = asNonEmptyString(raw.attach, `${field}.attach`) as PropAttachAnchor;
-  if (!VALID_PROP_ANCHORS.has(attachRaw)) {
-    throw new Error(`Invalid prop attach "${attachRaw}" in ${field}`);
-  }
-  if (!isRecord(raw.label)) throw new Error(`Missing prop label in ${field}`);
-  const label: Partial<Record<PackLocale, string>> & { 'zh-CN': string; en: string } = {
-    'zh-CN': asNonEmptyString(raw.label['zh-CN'], `${field}.label.zh-CN`),
-    en: asNonEmptyString(raw.label.en, `${field}.label.en`),
-  };
-  for (const loc of ['zh-TW', 'ja', 'ko'] as const) {
-    if (typeof raw.label[loc] === 'string' && raw.label[loc].trim().length > 0) {
-      label[loc] = raw.label[loc];
-    }
-  }
-  const keywords = typeof raw.keywords === 'string' ? raw.keywords : id;
-  return { id, icon, attach: attachRaw, label, keywords };
-}
-
-function parseCharacterPack(raw: unknown, sourcePath: string): CharacterPack {
-  if (!isRecord(raw)) {
-    throw new Error(`Character pack ${sourcePath} must export an object`);
-  }
-  if (raw.schema !== 1) {
-    throw new Error(`Unsupported character pack schema in ${sourcePath}`);
-  }
-  const id = asNonEmptyString(raw.id, `${sourcePath}.id`) as CharacterId;
-  const order = asNumber(raw.order, `${sourcePath}.order`);
-  const accent = asNonEmptyString(raw.accent, `${sourcePath}.accent`);
-  const assetBase = asNonEmptyString(raw.assetBase, `${sourcePath}.assetBase`).replace(/\/+$/, '');
-  const rigFile = typeof raw.rig === 'string' && raw.rig.length > 0 ? raw.rig : 'rig.json';
-  const license = typeof raw.license === 'string' ? raw.license : 'All Rights Reserved';
-  let collection: string | undefined;
-  if (raw.collection !== undefined) {
-    if (typeof raw.collection !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(raw.collection)) {
-      throw new Error(`Invalid collection in ${sourcePath}`);
-    }
-    collection = raw.collection;
-  }
-
-  if (!isRecord(raw.avatar) || !Array.isArray(raw.avatar.candidates) || raw.avatar.candidates.length === 0) {
-    throw new Error(`Invalid avatar config in ${sourcePath}`);
-  }
-  const candidates = raw.avatar.candidates.map((c, i) => {
-    const rel = asNonEmptyString(c, `${sourcePath}.avatar.candidates[${i}]`);
-    return rel.startsWith('./') || rel.startsWith('/') ? rel : `${assetBase}/${rel}`;
-  });
-  const badgeStyle = raw.avatar.badgeStyle === 'icon' ? 'icon' : 'portrait';
-
-  if (!isRecord(raw.render) || !isRecord(raw.render.bangsShadow)) {
-    throw new Error(`Invalid render.bangsShadow config in ${sourcePath}`);
-  }
-  const bangsShadow = {
-    alpha: asNumber(raw.render.bangsShadow.alpha, `${sourcePath}.render.bangsShadow.alpha`),
-    offsetY: asNumber(raw.render.bangsShadow.offsetY, `${sourcePath}.render.bangsShadow.offsetY`),
-  };
-  let eyeGaze: CharacterPack['render']['eyeGaze'];
-  if (raw.render.eyeGaze !== undefined) {
-    if (!isRecord(raw.render.eyeGaze)) {
-      throw new Error(`Invalid render.eyeGaze config in ${sourcePath}`);
-    }
-    const gaze = raw.render.eyeGaze;
-    eyeGaze = {
-      irisX: asNumber(gaze.irisX, `${sourcePath}.render.eyeGaze.irisX`),
-      irisUpY: asNumber(gaze.irisUpY, `${sourcePath}.render.eyeGaze.irisUpY`),
-      irisDownY: asNumber(gaze.irisDownY, `${sourcePath}.render.eyeGaze.irisDownY`),
-      pupilX: asNumber(gaze.pupilX, `${sourcePath}.render.eyeGaze.pupilX`),
-      pupilUpY: asNumber(gaze.pupilUpY, `${sourcePath}.render.eyeGaze.pupilUpY`),
-      pupilDownY: asNumber(gaze.pupilDownY, `${sourcePath}.render.eyeGaze.pupilDownY`),
-      highlightMainX: asNumber(gaze.highlightMainX, `${sourcePath}.render.eyeGaze.highlightMainX`),
-      highlightMainY: asNumber(gaze.highlightMainY, `${sourcePath}.render.eyeGaze.highlightMainY`),
-      highlightSubX: asNumber(gaze.highlightSubX, `${sourcePath}.render.eyeGaze.highlightSubX`),
-      highlightSubY: asNumber(gaze.highlightSubY, `${sourcePath}.render.eyeGaze.highlightSubY`),
-    };
-  }
-
-  if (!isRecord(raw.i18n)) {
-    throw new Error(`Missing i18n map in ${sourcePath}`);
-  }
-  const i18n: Partial<Record<PackLocale, CharacterPackCopy>> & {
-    'zh-CN': CharacterPackCopy;
-    en: CharacterPackCopy;
-  } = {
-    'zh-CN': parseCopy(raw.i18n['zh-CN'], `${sourcePath}.i18n.zh-CN`),
-    en: parseCopy(raw.i18n.en, `${sourcePath}.i18n.en`),
-  };
-  for (const loc of ['zh-TW', 'ja', 'ko'] as const) {
-    if (raw.i18n[loc] !== undefined) {
-      i18n[loc] = parseCopy(raw.i18n[loc], `${sourcePath}.i18n.${loc}`);
-    }
-  }
-
-  const props: CharacterPropSpec[] = Array.isArray(raw.props)
-    ? raw.props.map((item, idx) => parsePropSpec(item, `${sourcePath}.props[${idx}]`))
-    : [];
-
-  return {
-    schema: 1,
-    creator: parseCreator(raw.creator),
-    id,
-    order,
-    disabled: raw.disabled === true,
-    collection,
-    accent,
-    assetBase,
-    rigUrl: `${assetBase}/${rigFile}`,
-    avatar: { candidates, badgeStyle },
-    render: { bangsShadow, eyeGaze },
-    props,
-    license,
-    i18n,
-  };
-}
+import type { CharacterId, CharacterPack, CharacterPackCopy, CharacterPropSpec, PackLocale } from './types';
+import { parseCharacterPack } from './parsePack';
 
 const rawPackModules = import.meta.glob('./*/pack.json', {
   eager: true,
@@ -203,6 +41,7 @@ for (const pack of visiblePacks) {
 }
 
 const remotePackById = new Map<CharacterId, CharacterPack>();
+const localPacks = new Map<CharacterId, { pack: CharacterPack; urls: readonly string[] }>();
 const registryListeners = new Set<() => void>();
 let cachedAllPacks: readonly CharacterPack[] = visiblePacks;
 
@@ -210,7 +49,7 @@ function rebuildAllPacksCache(): void {
   const remotes = Array.from(remotePackById.values()).sort(
     (a, b) => a.order - b.order || a.id.localeCompare(b.id)
   );
-  cachedAllPacks = [...visiblePacks, ...remotes];
+  cachedAllPacks = [...visiblePacks, ...remotes, ...Array.from(localPacks.values(), entry => entry.pack)];
   for (const listener of registryListeners) {
     try {
       listener();
@@ -230,7 +69,7 @@ export function getAllCharacterPacks(): readonly CharacterPack[] {
 export function registerRemoteCharacterPacks(packs: readonly CharacterPack[]): void {
   let changed = false;
   for (const pack of packs) {
-    if (packById.has(pack.id)) continue; // Never shadow built-in character packs
+    if (packById.has(pack.id) || localPacks.has(pack.id)) continue; // Never shadow built-in character packs
     remotePackById.set(pack.id, pack);
     changed = true;
   }
@@ -248,6 +87,43 @@ export function unregisterRemoteCharacterPacks(repoSpec: string): void {
   if (changed) rebuildAllPacksCache();
 }
 
+/** Registration takes ownership of these object URLs until the pack or account is removed. */
+export function registerLocalCharacterPacks(entries: readonly { pack: CharacterPack; urls: readonly string[] }[]): void {
+  for (const { pack } of entries) {
+    if (packById.has(pack.id) || remotePackById.has(pack.id)) {
+      throw new Error(`A character named ${pack.id} is already registered`);
+    }
+  }
+  for (const entry of entries) {
+    for (const url of localPacks.get(entry.pack.id)?.urls ?? []) URL.revokeObjectURL(url);
+    localPacks.set(entry.pack.id, entry);
+  }
+  rebuildAllPacksCache();
+}
+
+export function unregisterLocalCharacterPack(id: CharacterId): void {
+  const entry = localPacks.get(id);
+  if (!entry) return;
+  for (const url of entry.urls) URL.revokeObjectURL(url);
+  localPacks.delete(id);
+  rebuildAllPacksCache();
+}
+
+export function clearLocalCharacterPacks(): void {
+  if (!localPacks.size) return;
+  for (const entry of localPacks.values()) {
+    for (const url of entry.urls) URL.revokeObjectURL(url);
+  }
+  localPacks.clear();
+  rebuildAllPacksCache();
+}
+
+export function clearRemoteCharacterPacks(): void {
+  if (!remotePackById.size) return;
+  remotePackById.clear();
+  rebuildAllPacksCache();
+}
+
 export function subscribeCharacterPacks(listener: () => void): () => void {
   registryListeners.add(listener);
   return () => {
@@ -257,11 +133,11 @@ export function subscribeCharacterPacks(listener: () => void): () => void {
 
 export function findCharacterPack(rawId: string | undefined): CharacterPack | undefined {
   if (!rawId) return undefined;
-  return packById.get(rawId as CharacterId) ?? remotePackById.get(rawId as CharacterId);
+  return packById.get(rawId as CharacterId) ?? remotePackById.get(rawId as CharacterId) ?? localPacks.get(rawId as CharacterId)?.pack;
 }
 
 export function getCharacterPack(id: CharacterId): CharacterPack {
-  const found = packById.get(id) ?? remotePackById.get(id);
+  const found = findCharacterPack(id);
   if (!found) {
     throw new Error(`Unknown character pack id: ${id}`);
   }

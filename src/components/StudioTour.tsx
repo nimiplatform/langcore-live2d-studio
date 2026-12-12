@@ -1,20 +1,22 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CircleHelp, X } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
+import { useStudioPreferences } from '../studioPreferences';
 
 export const TOUR_DONE_KEY = 'live2d-studio-tour-done';
 
 // An invitation never blocks the first interaction or opens over a task in progress.
 export function TourInvite({ onStart }: { onStart: () => void }) {
   const { t } = useI18n();
+  const preferences = useStudioPreferences();
   const root = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(() => {
-    try { return localStorage.getItem(TOUR_DONE_KEY) !== '1'; } catch { return true; }
+    try { return preferences.getItem(TOUR_DONE_KEY) !== '1'; } catch { return true; }
   });
-  const dismiss = () => {
+  const dismiss = useCallback(() => {
     setVisible(false);
-    try { localStorage.setItem(TOUR_DONE_KEY, '1'); } catch { /* private browsing */ }
-  };
+    try { preferences.setItem(TOUR_DONE_KEY, '1'); } catch { /* private browsing */ }
+  }, [preferences]);
   useEffect(() => {
     if (!visible) return;
     const outside = (event: Event) => {
@@ -26,7 +28,7 @@ export function TourInvite({ onStart }: { onStart: () => void }) {
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', outside, true);
     };
-  }, [visible]);
+  }, [dismiss, visible]);
   if (!visible) return null;
   return (
     <div ref={root} className="tour-invite hig-material-elevated">

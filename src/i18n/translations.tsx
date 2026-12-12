@@ -1,6 +1,7 @@
 import type { CommandTab } from '../components/commandMenu';
 import type { Md3Backdrop } from '../stage/md3Backdrops';
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { useStudioPreferences } from '../studioPreferences';
 import type {
   Live2DPartMeta,
   ParamGroupId,
@@ -28,10 +29,10 @@ export const LOCALES: LocaleMeta[] = [
 
 const STORAGE_KEY = 'live2d-studio-locale';
 
-export function detectInitialLocale(): Locale {
+export function detectInitialLocale(storage?: Pick<Storage, 'getItem'>): Locale {
   if (typeof window === 'undefined') return 'zh-CN';
   try {
-    const saved = window.localStorage.getItem(STORAGE_KEY) as Locale | null;
+    const saved = (storage ?? window.localStorage).getItem(STORAGE_KEY) as Locale | null;
     if (saved && LOCALES.some((l) => l.id === saved)) return saved;
   } catch {
     // ignore storage errors
@@ -2484,12 +2485,13 @@ interface I18nContextValue {
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [locale, setLocaleState] = useState<Locale>(detectInitialLocale);
+  const preferences = useStudioPreferences();
+  const [locale, setLocaleState] = useState<Locale>(() => detectInitialLocale(preferences));
 
   const setLocale = (next: Locale) => {
     setLocaleState(next);
     try {
-      window.localStorage.setItem(STORAGE_KEY, next);
+      preferences.setItem(STORAGE_KEY, next);
     } catch {
       // ignore
     }

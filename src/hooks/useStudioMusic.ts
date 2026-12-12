@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MusicChoice } from '../components/OptionMenu';
 import { useI18n } from '../i18n/translations';
+import { useStudioPreferences, type StudioPreferences } from '../studioPreferences';
 
 const MUSIC_CONSENT_KEY = 'live2d-studio-bgm-consent';
 
-function readMusicConsent(): 'on' | 'off' | null {
+function readMusicConsent(preferences: StudioPreferences): 'on' | 'off' | null {
   try {
-    const value = window.localStorage.getItem(MUSIC_CONSENT_KEY);
+    const value = preferences.getItem(MUSIC_CONSENT_KEY);
     return value === 'on' || value === 'off' ? value : null;
   } catch {
     return null;
   }
 }
 
-function writeMusicConsent(value: 'on' | 'off'): void {
+function writeMusicConsent(preferences: StudioPreferences, value: 'on' | 'off'): void {
   try {
-    window.localStorage.setItem(MUSIC_CONSENT_KEY, value);
+    preferences.setItem(MUSIC_CONSENT_KEY, value);
   } catch {
     // ignore
   }
@@ -53,10 +54,11 @@ const defaultBgm = `${import.meta.env.BASE_URL}bgm/default.m4a`;
 
 export function useStudioMusic(isObsMode: boolean, notify: (message: string) => void) {
   const { t } = useI18n();
+  const preferences = useStudioPreferences();
   const bgmRef = useRef<HTMLAudioElement>(null);
   const musicFileRef = useRef<HTMLInputElement>(null);
   const [musicChoice, setMusicChoice] = useState<MusicChoice>(() =>
-    readMusicConsent() === 'on' ? 'default' : 'off'
+    readMusicConsent(preferences) === 'on' ? 'default' : 'off'
   );
   const [customMusicUrl, setCustomMusicUrl] = useState<string | null>(null);
   const choiceRef = useRef(musicChoice);
@@ -73,7 +75,7 @@ export function useStudioMusic(isObsMode: boolean, notify: (message: string) => 
       const id = ++playbackId.current;
       choiceRef.current = choice;
       setMusicChoice(choice);
-      if (!auto) writeMusicConsent(choice === 'default' ? 'on' : 'off');
+      if (!auto) writeMusicConsent(preferences, choice === 'default' ? 'on' : 'off');
       if (choice === 'off') {
         audio.pause();
         return;
@@ -87,11 +89,11 @@ export function useStudioMusic(isObsMode: boolean, notify: (message: string) => 
         if (auto && err instanceof DOMException && err.name === 'NotAllowedError') return;
         choiceRef.current = 'off';
         setMusicChoice('off');
-        writeMusicConsent('off');
+        writeMusicConsent(preferences, 'off');
         notify(failureMessage.current);
       });
     },
-    [isObsMode, notify]
+    [isObsMode, notify, preferences]
   );
 
   const handlePickMusic = useCallback(() => musicFileRef.current?.click(), []);

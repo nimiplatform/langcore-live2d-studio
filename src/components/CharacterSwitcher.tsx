@@ -14,9 +14,10 @@ import { SLOT_COPY, getPrompt } from '../workshop/antigravityPrompt';
 import { AntigravityCopiedDialog } from './AntigravityCopiedDialog';
 
 interface CharacterSwitcherProps {
-  activeCharacterId: CharacterId;
+  activeCharacterId: CharacterId | null;
   onSelectCharacter: (id: CharacterId) => void;
   compact?: boolean;
+  scrollable?: boolean;
   loading?: boolean;
 }
 
@@ -169,7 +170,7 @@ export const CharacterSwitcher: React.FC<CharacterSwitcherProps> = React.memo(
               aria-labelledby={groups.length > 1 ? `${gridId}-tab-${activeIndex}` : undefined}
               className="character-grid" onKeyDown={navigateCards}>
               {visiblePacks.map((pack) => {
-                const active = selected.id === pack.id;
+                const active = activeCharacterId !== null && selected.id === pack.id;
                 const { name } = resolvePackCopy(pack, locale);
                 const credit = pack.creator ?? (pack.remoteSource && {
                   name: pack.remoteSource.author,

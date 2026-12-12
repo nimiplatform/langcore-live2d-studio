@@ -27,7 +27,8 @@ import {
 
 import { speechEndpoint, speechEndpointChanged } from './speechEndpoint.ts';
 
-export type SpeechEngineId = 'browser' | 'cloud';
+export type SpeechEngineId = 'browser' | 'cloud' | 'nimi';
+type SynthesizeSpeech = (text: string, signal: AbortSignal) => Promise<ArrayBuffer>;
 export type SpeechStatus = 'idle' | 'preparing' | 'speaking' | 'error';
 export type SpeechErrorCode = 'unsupported' | 'config' | 'network' | 'auth' | 'timeout' | 'unknown';
 
@@ -261,17 +262,22 @@ export class SpeechEngine {
   private cloudAbortController: AbortController | null = null;
   private cloudTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 
+  public readonly nimiMode: boolean;
+  private synthesize: SynthesizeSpeech | null = null;
+  private speechRequest: AbortController | null = null;
   private readonly cloudTimeoutMs: number;
   private readonly audioResumeTimeoutMs: number;
   private readonly fetchImpl?: typeof fetch;
   private readonly audioContextCtor?: typeof AudioContext;
 
-  constructor(options: SpeechEngineOptions = {}) {
-    this.cloudTimeoutMs = options.cloudTimeoutMs ?? CLOUD_REQUEST_TIMEOUT_MS;
-    this.audioResumeTimeoutMs = options.audioResumeTimeoutMs ?? AUDIO_RESUME_TIMEOUT_MS;
-    this.fetchImpl = options.fetchImpl;
-    this.audioContextCtor = options.audioContextCtor;
-    this.settings = loadSettings();
+  constructor(options: SpeechEngineOptions | boolean = {}) {
+    const resolved = typeof options === 'boolean' ? {} : options;
+    this.nimiMode = typeof options === 'boolean' ? options : false;
+    this.cloudTimeoutMs = resolved.cloudTimeoutMs ?? CLOUD_REQUEST_TIMEOUT_MS;
+    this.audioResumeTimeoutMs = resolved.audioResumeTimeoutMs ?? AUDIO_RESUME_TIMEOUT_MS;
+    this.fetchImpl = resolved.fetchImpl;
+    this.audioContextCtor = resolved.audioContextCtor;
+    this.settings = this.nimiMode ? { ...DEFAULT_SETTINGS, engine: 'browser' } : loadSettings();
     this.browserAvailable =
       typeof window !== 'undefined' &&
       'speechSynthesis' in window &&
@@ -301,14 +307,22 @@ export class SpeechEngine {
     return this.speaking;
   }
 
+  public bindNimiSpeech(synthesize: SynthesizeSpeech | null): void {
+    this.stop();
+    this.synthesize = synthesize;
+    this.updateSettings({ engine: 'browser' });
+  }
+
   public updateSettings(patch: Partial<SpeechSettings>): void {
+    if (this.nimiMode && patch.engine === 'cloud') return;
+    if (patch.engine === 'nimi' && !this.synthesize) return;
     const endpointChanged = patch.cloudBaseUrl !== undefined &&
       speechEndpointChanged(this.settings.cloudBaseUrl, patch.cloudBaseUrl);
     this.settings = { ...this.settings, ...patch };
     // A preset or a custom URL must never inherit another endpoint's credential.
     if (endpointChanged && patch.cloudApiKey === undefined) this.settings.cloudApiKey = '';
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
+      if (!this.nimiMode) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
     } catch {
       // localStorage is unavailable in private mode; ignore
     }
@@ -331,7 +345,9 @@ export class SpeechEngine {
     this.setStatus('preparing', null);
 
     try {
-      if (this.settings.engine === 'cloud') {
+      if (this.settings.engine === 'nimi') {
+        await this.speakNimi(trimmed, token);
+      } else if (this.settings.engine === 'cloud') {
         await this.speakCloud(trimmed, token);
       } else {
         await this.speakBrowser(trimmed, token);
@@ -503,7 +519,7 @@ export class SpeechEngine {
 
   private readonly refreshVoices = (): void => {
     if (!this.browserAvailable) return;
-    const list = window.speechSynthesis.getVoices() ?? [];
+    const list = this.availableVoices();
     this.voices = list.map((v) => ({
       voiceURI: v.voiceURI,
       label: `${v.name} (${v.lang})`,
@@ -513,8 +529,13 @@ export class SpeechEngine {
     this.emit();
   };
 
-  private pickVoice(text: string): SpeechSynthesisVoice | null {
+  private availableVoices(): SpeechSynthesisVoice[] {
     const voices = window.speechSynthesis.getVoices() ?? [];
+    return this.nimiMode ? voices.filter(voice => voice.localService) : voices;
+  }
+
+  private pickVoice(text: string): SpeechSynthesisVoice | null {
+    const voices = this.availableVoices();
     if (voices.length === 0) return null;
 
     const wanted = this.settings.voiceURI;
@@ -527,7 +548,7 @@ export class SpeechEngine {
     return (
       voices.find((v) => v.lang.toLowerCase().startsWith(lang) && v.localService) ??
       voices.find((v) => v.lang.toLowerCase().startsWith(lang)) ??
-      null
+      (this.nimiMode ? voices[0] ?? null : null)
     );
   }
 
@@ -669,6 +690,10 @@ export class SpeechEngine {
     const synth = window.speechSynthesis;
     const utter = new SpeechSynthesisUtterance(chunk.text);
     const voice = this.pickVoice(chunk.text);
+    if (this.nimiMode && !voice) {
+      this.setStatus('error', { code: 'unsupported', message: 'No offline browser voice available.' });
+      return;
+    }
     if (voice) utter.voice = voice;
     utter.lang = voice?.lang ?? detectLang(chunk.text);
     utter.rate = clamp(this.settings.rate, 0.5, 2);
@@ -837,6 +862,61 @@ export class SpeechEngine {
     }
     if (token !== this.token || controller.signal.aborted) return;
 
+    await this.playSynthesized(
+      text,
+      buffer,
+      token,
+      rate,
+      ctx,
+      controller,
+      initialResumePromise,
+      () => initialResumeSettled,
+    );
+  }
+
+  private async speakNimi(text: string, token: number): Promise<void> {
+    if (!this.synthesize) throw new SpeechError('unsupported', 'Speech is unavailable.');
+    const Ctor = this.resolveAudioContextCtor();
+    if (!Ctor) throw new SpeechError('unsupported', 'AudioContext unavailable');
+
+    const ctx = new Ctor();
+    this.ctx = ctx;
+
+    let initialResumeSettled = false;
+    let initialResumePromise: Promise<void> | null = null;
+    if (ctx.state !== 'running') {
+      initialResumePromise = safeResumeAudioContext(ctx).finally(() => {
+        initialResumeSettled = true;
+      });
+    }
+
+    const request = new AbortController();
+    this.speechRequest = request;
+    const buffer = await this.synthesize(text, request.signal);
+    if (token !== this.token || request.signal.aborted) return;
+    this.speechRequest = null;
+    await this.playSynthesized(
+      text,
+      buffer,
+      token,
+      1,
+      ctx,
+      request,
+      initialResumePromise,
+      () => initialResumeSettled,
+    );
+  }
+
+  private async playSynthesized(
+    text: string,
+    buffer: ArrayBuffer,
+    token: number,
+    rate: number,
+    ctx: AudioContext,
+    controller: AbortController,
+    initialResumePromise: Promise<void> | null,
+    isInitialResumeSettled: () => boolean,
+  ): Promise<void> {
     let decoded: AudioBuffer;
     try {
       decoded = await ctx.decodeAudioData(buffer);
@@ -853,7 +933,7 @@ export class SpeechEngine {
 
     if (ctx.state !== 'running') {
       const pendingResume =
-        initialResumePromise && !initialResumeSettled
+        initialResumePromise && !isInitialResumeSettled()
           ? initialResumePromise
           : safeResumeAudioContext(ctx);
       await waitWithTimeoutOrAbort(pendingResume, this.audioResumeTimeoutMs, controller.signal);
@@ -919,6 +999,8 @@ export class SpeechEngine {
   }
 
   private teardownPlayback(): void {
+    this.speechRequest?.abort();
+    this.speechRequest = null;
     this.clearStartTimer();
     this.stopWatchdog();
     this.abortCloudRequest();
@@ -964,6 +1046,12 @@ export class SpeechEngine {
 }
 
 let instance: SpeechEngine | null = null;
+
+// Called by the Nimi entry before mounting the studio, including guest preview.
+export function configureNimiSpeech(synthesize: SynthesizeSpeech | null): void {
+  instance ??= new SpeechEngine(true);
+  instance.bindNimiSpeech(synthesize);
+}
 
 export function getSpeechEngine(): SpeechEngine {
   if (!instance) instance = new SpeechEngine();
