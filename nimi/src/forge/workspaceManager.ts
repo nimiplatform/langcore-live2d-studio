@@ -2,6 +2,7 @@ import { parseRigManifest } from '../../../src/characters/parseRig';
 import { findCharacterPack } from '../../../src/characters/registry';
 import type { CharacterId } from '../../../src/characters/types';
 import type { NimiStudioAdapter } from '../adapterTypes';
+import type { ReviewProvider } from './reviewProvider';
 import { loadCharacter } from '../loadCharacter';
 import { DirectorSession, type DirectorHost } from './directorSession';
 import { copyTextures, portableCharacter, sheetFor } from './nonDestructiveMerge';
@@ -21,7 +22,10 @@ export class WorkspaceManager {
   stage?: (id: CharacterId, version?: string) => Promise<void>;
   blank?: DirectorSession;
   recovered?: DirectorSession;
-  constructor(adapter: NimiStudioAdapter) {
+  constructor(
+    adapter: NimiStudioAdapter,
+    readonly reviewProvider?: ReviewProvider,
+  ) {
     this.store = new WorkspaceStore(adapter);
   }
 
@@ -57,7 +61,8 @@ export class WorkspaceManager {
     const { adapter } = this.store;
     const session = new DirectorSession(this.store, w, data, {
       copy,
-      preview: async (v, neutral) => (await import('./stageQaRenderer')).renderVersion(adapter, v, neutral),
+      preview: async (v, neutral, textures) =>
+        (await import('./stageQaRenderer')).renderVersion(adapter, v, neutral, textures),
       inspect: async (candidate) => (await import('./stageQaRenderer')).inspectCandidate(adapter, candidate),
       stage: async (v) => {
         const id = await loadCharacter(adapter, w.id);

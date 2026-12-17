@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { newWorkspace, WorkspaceStore } from '../src/forge/workspaceStore.ts';
 import { DirectorSession } from '../src/forge/directorSession.ts';
+import { Production } from '../src/forge/production.ts';
 import { svgPrompt, svgNoteLimit, safeEyeGaze } from '../src/forge/svgPlan.ts';
 import { assessSvg, svgClips } from '../src/forge/svgReview.ts';
 import { SVG_PROMPTS } from '../src/svgPoc/contractPrompt.ts';
 import { clipFor } from '../src/svgPoc/svgContract.ts';
 import { anchorsOf } from '../src/forge/rigEditor.ts';
+import { defaultRetouch } from '../src/forge/layerRetouch.ts';
 import { memoryAdapter } from './storage.mjs';
 import { ANCHORS } from './sheets.mjs';
 
@@ -132,6 +134,10 @@ function scenario() {
       staged.push(v.version);
     },
     inspect: async () => inspection,
+    preview: async (data,neutral,textures) => {
+      assert.equal(neutral,true);
+      return textures.get('body_inner') ?? Uint8Array.of(data.rig.parts[0].bounds.x);
+    },
   };
   const open = (ws = w, data = null) => new DirectorSession(store, ws, data, host, production);
   Object.assign(adapter, {
@@ -187,6 +193,21 @@ function scenario() {
     generate,
   };
 }
+
+test('local layered SVG import and edits preserve the source without fictional provider jobs',async()=>{
+  const {s,adapter,jobs,w}=scenario();
+  adapter.getImageSelection=async()=>assert.fail('no artist for local imports');
+  adapter.uploadReference=async()=>assert.fail('no uploads for local imports');
+  const imported=await s.importArtwork(source);
+  assert.equal(imported.status,'committed',s.error);
+  const path=s.data.svgSource;
+  assert.deepEqual(await adapter.readAsset(path),source);
+  assert.equal(w.lastRun,undefined);
+  assert.equal(s.data.svgJobId,undefined);
+  assert.equal((await s.adjust({action:'move',partId:'body_inner',dx:1,dy:0})).status,'committed');
+  assert.equal(s.data.svgSource,path);
+  assert.equal(jobs.length,0);
+});
 
 test('clean SVG stages once, saves its source, and revisions roll back without sharing textures', async () => {
   const { s, store, adapter, w, generate, staged, jobs } = scenario();
@@ -259,6 +280,57 @@ for (const reason of [
     assert.equal(jobs.length, 3);
   });
 }
+
+test('replacing a highlight uses current clip checks, including restore and manual acceptance', async () => {
+  const { s, generate, adapter, inspection, jobs, staged, open, store, w } = scenario();
+  const svg = s.production.svg;
+  const replacement = Uint8Array.of(8, 9);
+  const highlight = 'eye_R_highlight_main';
+  const production = new Production(adapter, {
+    decodePng: async () => ({ width: 1, height: 1, data: Uint8Array.of(1, 2, 3, 255) }),
+  });
+  s.production.replacePart = production.replacePart.bind(production);
+  s.production.svg = async (...args) => {
+    const result = await svg(...args);
+    const { textures, data } = result.candidate;
+    data.rig.parts.push({ ...data.rig.parts[0], id: highlight, src: './parts/' + highlight + '.png' });
+    textures.set(highlight, Uint8Array.of(3));
+    return result;
+  };
+  await generate();
+  const original = s.data;
+  inspection.clips[1].changedInside = 0;
+  const receipt = await s.replace('part', highlight, replacement);
+  assert.equal(receipt.status, 'pending', s.error);
+  assert.deepEqual(s.svgPending.review.masks, [highlight]);
+  assert.equal(w.activeVersion, 1);
+  assert.deepEqual(staged, [1]);
+  const resumed = open(await store.read(w.id), original);
+  await resumed.reattach();
+  assert.deepEqual(resumed.svgPending.candidate.textures.get(highlight), replacement);
+  assert.equal((await resumed.applySvg()).status, 'committed');
+  assert.equal(resumed.data.svgReview.decision, 'manual');
+  assert.notEqual(original.assets[highlight], resumed.data.assets[highlight]);
+  assert.equal(original.assets.body_inner, resumed.data.assets.body_inner);
+  inspection.clips[1].changedInside = 32;
+  const next = await resumed.replace('part', highlight, Uint8Array.of(5, 6));
+  assert.equal(next.status, 'committed');
+  assert.equal(resumed.data.svgReview.decision, 'automatic');
+  assert.equal(jobs.length, 1);
+});
+
+test('an edit without a new reference uses the current rendered portrait', async () => {
+  const { s, generate, jobs, adapter } = scenario();
+  await generate();
+  const first = s.data;
+  await s.adjust({ action: 'move', partId: 'body_inner', dx: 4, dy: 0 });
+  const current = s.data;
+  assert.notEqual(current.avatar, first.avatar);
+  assert.equal(current.svgSource, first.svgSource);
+  assert.deepEqual(await adapter.readAsset(current.avatar), Uint8Array.of(24));
+  await s.generateSvg('Use this pose', [], '10');
+  assert.deepEqual(jobs[1].referenceArtifactIds, [current.avatar]);
+});
 
 test('missing clip proof or a wrong parent cannot produce a green candidate', () => {
   const { checks, inspection } = scenario();
@@ -357,6 +429,45 @@ test('missing author and terminal transport failures retain all inputs until exp
   assert.equal(jobs.length, 2);
   assert.equal(session.data.version, 1);
   assert.equal(session.error, '');
+});
+
+test('local color edit has no model call, survives review, and rolls back only the selected texture', async () => {
+  const { s, w, adapter, inspection, jobs, store, open, staged } = scenario();
+  const prepare = s.production.svg;
+  s.production.svg = async (...args) => {
+    const result = await prepare(...args);
+    const { data, textures } = result.candidate;
+    data.rig.parts.push({ ...data.rig.parts[0], id: 'nose', src: './parts/nose.png' });
+    textures.set('nose', Uint8Array.of(91));
+    return result;
+  };
+  s.production.io = {
+    decodePng: async () => ({ width: 1, height: 1, data: Uint8ClampedArray.of(128, 128, 128, 200) }),
+    encodePng: async raster => Uint8Array.from(raster.data),
+  };
+  await s.importArtwork(source);
+  const original = s.data;
+  const edit = { ...defaultRetouch('body_inner', 1), color: '#de8211', strength: 80 };
+  inspection.clips[0].changedOutside = 1;
+  assert.equal((await s.adjust(edit)).status, 'pending');
+  assert.deepEqual([...s.svgPending.candidate.textures.keys()], ['body_inner']);
+  assert.equal(w.activeVersion, 1);
+  const restored = open(await store.read(w.id), original);
+  await restored.reattach();
+  assert.deepEqual(restored.svgPending.candidate.textures, s.svgPending.candidate.textures);
+  await restored.applySvg();
+  const next = restored.data;
+  assert.equal(next.svgSource, original.svgSource);
+  assert.equal(next.assets.nose, original.assets.nose);
+  assert.notEqual(next.assets.body_inner, original.assets.body_inner);
+  assert.deepEqual(next.rig, { ...original.rig, version: 'v2' });
+  assert.deepEqual(await adapter.readAsset(original.assets.body_inner), source);
+  assert.equal((await adapter.readAsset(next.assets.body_inner))[3], 200);
+  assert.notEqual((await restored.adjust(edit)).status, 'committed');
+  await restored.rollback(1);
+  assert.deepEqual(restored.data.assets, original.assets);
+  assert.deepEqual(staged, [1, 2, 1]);
+  assert.equal(jobs.length, 0);
 });
 
 test('five-point and part pivots reuse textures, five-version pruning preserves the live SVG', async () => {

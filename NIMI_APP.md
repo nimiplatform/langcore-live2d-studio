@@ -13,6 +13,8 @@ Reopening a project reconnects to existing jobs. Stopping prevents further reque
 
 ## Refine and save
 
+In a layered SVG project, open **Project tools → View or edit a part**. Select a part, click its preview to set the bend center, then adjust tint or bend. Save the layer to run the stage checks on a new version. Use **Pick pivot** and apply the point separately. These changes edit the playback layer locally and preserve the original SVG. A newly drawn illustration can replace the local changes. Use version history to restore an earlier stage.
+
 For SVG, describe a change and optionally attach one new reference. Confirm the request to redraw the entire character. A passing version goes straight on stage. If the checks flag a joint, expression or outfit issue, review the four poses before applying the candidate. An unreadable file cannot replace a character. Adjusting SVG landmarks and pivots uses no model calls.
 
 For PNG, attach the stage or mark an area and send your notes to the director. A requested redraw can start immediately and generate up to three images. The studio shows four poses after each successful edit. The director can comment on them without triggering another redraw.
@@ -20,6 +22,10 @@ For PNG, attach the stage or mark an area and send your notes to the director. A
 Open **Project tools** for the last five versions, ZIP import and export, part previews and local replacements. Move parts or recut saved source sheets with five landmarks without generating new images. Editing a demo or an imported character creates a private copy. Use **Layers** for the layered PSD and VTS package.
 
 Before staging a creation or edit, Studio checks how the neck, arms and skirt connect during movement. If a joint fails, the current version stays on stage. Check the affected layers and landmarks. These local checks do not request a redraw. Review fine edges and unusual clothing in the preview.
+
+Use **Project tools → Check and compare poses** to compare one or two ZIPs locally without importing them or using a model. Check the neck close-ups for color differences. Eye and mouth poses are previews only.
+
+On desktop, turn on checks from other apps and authorize the recipient in Home. One operation accepts one or two Studio ZIPs and returns the local pose preview and neck checks. It does not open your library or edit your work. Continue editing and exporting in Studio.
 
 ## Data and costs
 

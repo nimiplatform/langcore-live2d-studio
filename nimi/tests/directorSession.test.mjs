@@ -167,6 +167,75 @@ test('planning denies generation, expired plan does nothing, approved serial bui
   assert.ok(!JSON.stringify(await h.store.chat(w.id)).includes('opaque'));
 });
 
+test('a failed index after commit cannot undo the edit or leave the next edit on stale data', async () => {
+  const { session, a, w, store } = studio();
+  await session.quick([png('source')]);
+  const x = v => v.rig.parts.find(p => p.id === 'hair_bangs').bounds.x;
+  const initial = x(session.data);
+  const write = a.writeJson;
+  a.writeJson = async (path, value) => {
+    if (path === 'workspaces/index.json') throw Error('index unavailable');
+    return write(path, value);
+  };
+  const move = dx => session.adjust({ action: 'move', partId: 'hair_bangs', dx, dy: 0 });
+  const second = await move(1);
+  assert.equal(second.status, 'committed');
+  assert.match(second.error, /index unavailable/);
+  assert.equal((await store.read(w.id)).activeVersion, 2);
+  assert.equal(x(session.data), initial + 1);
+  a.writeJson = write;
+  assert.equal((await move(2)).status, 'committed');
+  assert.equal(x(await store.version(w.id, 3)), initial + 3);
+});
+
+test('local edits stay offline, stale ABA writes fail and redisplay never edits a second time', async () => {
+  const { session, a, w, store, open, host, jobs, turns } = studio();
+  await session.quick([png('source')]);
+  const initial = session.data;
+  const edit = { action: 'move', partId: 'hair_bangs', dx: 1, dy: 0 };
+  const uploads = [];
+  a.uploadReference = async (p) => {
+    uploads.push(p);
+    return p;
+  };
+  const second = await session.adjust(edit);
+  assert.equal(second.status, 'committed');
+  assert.deepEqual(
+    [second.version, second.display, second.preview, second.comment],
+    [2, 'shown', 'saved', undefined],
+  );
+  const stale = open(await store.read(w.id), session.data);
+  await session.rollback(1);
+  await session.rollback(2);
+  assert.ok(w.revision > second.revision);
+  assert.equal((await stale.adjust(edit)).status, 'conflict');
+  await assert.rejects(store.save(stale.workspace), /Character changed/);
+  assert.equal((await store.read(w.id)).nextVersion, 3);
+  const stage = host.stage;
+  host.stage = async () => {
+    throw Error('display interrupted');
+  };
+  const third = await session.adjust(edit);
+  assert.equal(third.status, 'committed');
+  assert.equal(third.display, 'failed');
+  assert.equal(third.version, 3);
+  assert.equal(session.displayFailed, 3);
+  const committed = await store.version(w.id, 3);
+  const x = (v) => v.rig.parts.find((p) => p.id === 'hair_bangs').bounds.x;
+  assert.equal(x(committed), x(initial) + 2);
+  assert.deepEqual(committed.assets, initial.assets);
+  host.stage = stage;
+  const retry = await session.redisplay();
+  assert.equal(retry.status, 'displayed');
+  assert.equal(retry.revision, third.revision);
+  assert.equal(w.nextVersion, 4);
+  assert.equal(session.displayFailed, undefined);
+  assert.deepEqual(session.data, committed);
+  await session.replace('part', 'hair_bangs', png('hair_bangs'));
+  assert.equal(w.activeVersion, 4);
+  assert.deepEqual([uploads.length, turns.length, jobs.length], [0, 0, 9]);
+});
+
 test('unauthorized calls and incomplete tool turns cannot reach paid work', async () => {
   const { session: s, responses, jobs } = studio();
   responses.push(respond(call('generate_layers', {})), { ...makeTurn(), finishReason: 'length' });

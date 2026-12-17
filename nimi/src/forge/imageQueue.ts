@@ -4,6 +4,7 @@ import type { Anchors } from './types.ts';
 import type { SheetAlignmentReport } from './rigAssembler.ts';
 import type { SvgTraits } from './svgPlan.ts';
 import type { SvgReview } from './svgReview.ts';
+import type { Retouch } from './layerRetouch.ts';
 import type { GeometryEdit } from './rigEditor.ts';
 import { folder, type Workspace, WorkspaceStore } from './workspaceStore.ts';
 
@@ -22,11 +23,15 @@ export type SvgStep = Receipt & {
   targetId: 'svg';
 } & (
     | { mode: 'generate' }
+    | { mode: 'import'; path: string }
     | {
         mode: 'geometry';
-        edit: GeometryEdit | { action: 'anchors'; anchors: Anchors };
+        edit:
+          | GeometryEdit
+          | Retouch
+          | { action: 'anchors'; anchors: Anchors }
+          | { action: 'replacePart'; partId: string; reference: string };
         path: string;
-        jobId: string;
       }
   );
 export interface PngOperation {

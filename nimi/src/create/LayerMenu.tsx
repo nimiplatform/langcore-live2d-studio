@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { LayerRetouch } from './LayerRetouch';
+import { ReviewTools } from './ReviewTools';
 import { ArrowUpLeft, Check, Download, FileUp, History, Layers, ScanFace, X } from 'lucide-react';
 import type { CreationStage } from '../../../src/App';
 import { AnchorAdjustOverlay } from '../AnchorAdjustOverlay';
@@ -37,7 +39,7 @@ export function LayerMenu({
     [dy, setY] = useState(0);
   const [pivot, setPivot] = useState<[number, number]>();
   const selected = data?.rig.parts.find((p) => p.id === part);
-  const preview = useAssetImage(adapter, data?.assets[part] ?? '');
+  const preview = useAssetImage(adapter, data?.svgSource ? '' : data?.assets[part] ?? '');
   const [busy, setBusy] = useState(false);
   const report = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
   useEffect(() => {
@@ -79,6 +81,22 @@ export function LayerMenu({
           <X size={16} />
         </button>
       </header>
+      <ReviewTools provider={manager.reviewProvider} />
+      <label className="creation-file">
+        <FileUp />{session.locale.startsWith('zh')?'从 SVG 源稿新建':'New from SVG'}
+        <input type="file" accept="image/svg+xml,.svg" aria-label="SVG" disabled={locked}
+          onChange={e=>{
+            const file=e.currentTarget.files?.[0];e.currentTarget.value='';
+            if(file)void run(async()=>{
+              if(!file.size||file.size>32*1024*1024)throw Error('Expected SVG up to 32 MiB.');
+              const bytes=new Uint8Array(await file.arrayBuffer());
+              const next=manager.start(file.name.replace(/\.svg$/i,'').slice(0,48)||'SVG');
+              next.locale=session.locale;
+              draft(next);
+              await next.importArtwork(bytes);
+            });
+          }}/>
+      </label>
       <fieldset disabled={locked}>
         <div className="creation-row">
           <label className="creation-file">
@@ -185,13 +203,17 @@ export function LayerMenu({
                 </option>
               ))}
             </select>
-            <div className="layer-preview">
+            {data.svgSource && selected && data.assets[part] ? (
+              <LayerRetouch key={part+'-'+w.activeVersion} copy={c} part={selected} session={session}
+                version={w.activeVersion} path={data.assets[part]} disabled={locked||!!w.activeOperation}
+                {...{close, report, pivot, setPivot}} />
+            ) : <div className="layer-preview">
               {preview.url ? (
                 <img alt={part} src={preview.url} />
               ) : (
                 <img alt={part} src={session.host.sourceTexture?.(part)} />
               )}
-            </div>
+            </div>}
             <div className="creation-row">
               <label className="creation-file">
                 {c.replace}

@@ -226,7 +226,8 @@ function Bubble({
     <article className={'chat-' + m.role + (m.svgReview && paths?.length ? ' chat-vector' : '')}>
       {m.notice && (
         <strong>
-          {m.svgReview ? (m.svgReview.decision === 'manual' ? c.manual : c.automatic) : c[m.notice]}{' '}
+          {m.version && m.version === s.displayFailed ? c.savedVersion : m.notice==='savedCopy'?c.savedCopy:
+            m.svgReview ? (m.svgReview.decision === 'manual' ? c.manual : c.automatic) : c[m.notice]}{' '}
           {m.version ? '· v' + m.version : ''}
         </strong>
       )}
@@ -664,6 +665,10 @@ function Conversation({
               </div>
             )}
             {s.busy && !s.streaming && op?.mode !== 'svg' && <small role="status">{c.thinking}</small>}
+            {s.displayFailed && <div role="alert" className="creation-plan">
+              <strong>{c.savedVersion} v{s.displayFailed}</strong>
+              <button disabled={s.busy} onClick={()=>void s.redisplay()}>{c.redisplay}</button>
+            </div>}
             {failureText && <p role="alert">{failureText}</p>}
           </div>
           <div className="creation-compose" inert={suspended}>

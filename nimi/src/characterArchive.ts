@@ -41,7 +41,7 @@ export async function exportCharacterZip(adapter: NimiStudioAdapter, packId: str
   return writeZip(entries);
 }
 
-export async function importCharacterZip(adapter: NimiStudioAdapter, file: File) {
+export async function readCharacterZip(file: Blob, signal: AbortSignal) {
   if (file.size > maxBytes) throw new Error('Character ZIP exceeds 128 MiB.');
   const names = new Set<string>();
   let total = 0;
@@ -58,14 +58,23 @@ export async function importCharacterZip(adapter: NimiStudioAdapter, file: File)
   const pack = json('pack.json'), rig = json('rig.json');
   const checked = inspectManifests(pack, rig);
   const paths = ['avatar.png', ...checked.rig.parts.map(part => part.src.slice(2))];
+  let pixels = 0;
   for (const path of paths) {
+    signal.throwIfAborted();
     const data = contents[path];
     if (!data) throw new Error('Missing character image: ' + path);
     const { width, height } = pngDimensions(data);
     if (!width || !height || width > 4096 || height > 4096) throw new Error('Unsupported image dimensions: ' + path);
+    pixels += width * height;
+    if (pixels > maxBytes / 2) throw new Error('Decoded character exceeds 256 MiB.');
     const bitmap = await createImageBitmap(new Blob([new Uint8Array(data)], { type: 'image/png' }));
     bitmap.close();
   }
+  return { contents, paths, checked, rig, pack };
+}
+
+export async function importCharacterZip(adapter: NimiStudioAdapter, file: File) {
+  const { contents, paths, checked, rig, pack } = await readCharacterZip(file, adapter.signal);
   // Import into a new account-owned folder, even when this ZIP was exported in the same session.
   const id = crypto.randomUUID();
   const base = 'characters/' + id + '/';
