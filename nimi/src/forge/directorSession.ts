@@ -38,17 +38,28 @@ import {
   type SourceMap,
   type Version,
   type Workspace,
+  WorkspaceConflict,
   WorkspaceStore,
 } from './workspaceStore.ts';
 
 export interface DirectorHost {
   stage(v: Version): Promise<void>;
-  preview(v: CharacterData, neutral: boolean): Promise<Bytes>;
+  preview(v: CharacterData, neutral: boolean, textures?: Map<string, Bytes>): Promise<Bytes>;
   inspect(candidate: Candidate): Promise<{ seams: SeamReport; preview: Bytes; clips?: ClipReading[] }>;
   copy?(signal: AbortSignal): Promise<Candidate>;
   sourceTexture?(partId: string): string | undefined;
 }
 export type Phase = 'BLANK_NEW' | 'PLANNING' | 'AWAITING_CONFIRM' | 'BUILDING' | 'STAGED' | 'EDITING';
+
+export type CommandResult = {
+  status: 'committed' | 'conflict' | 'not-applied' | 'pending' | 'displayed';
+  revision: number;
+  version: number;
+  display: 'shown' | 'failed' | 'unchanged';
+  preview?: 'saved' | 'failed';
+  comment?: 'complete' | 'failed';
+  error?: string;
+};
 
 export class DirectorSession {
   readonly store: WorkspaceStore;
@@ -62,6 +73,8 @@ export class DirectorSession {
   lastInspection?: CharacterData['diagnostics'];
   streaming = '';
   error = '';
+  displayFailed?: number;
+  private effects: Pick<CommandResult, 'display' | 'preview' | 'comment'> = { display: 'unchanged' };
   phase: Phase;
   creationMode: ImageFormat;
   private controller?: AbortController;
@@ -103,15 +116,36 @@ export class DirectorSession {
     this.production = production;
     this.queue = new ImageQueue(store, () => this.notify());
     this.data = data;
-    this.creationMode = w.activeOperation?.mode ?? (data?.svgSource ? 'svg' : 'png');
+    const op = w.activeOperation;
+    if (op && op.mode !== 'png' && op.mode !== 'svg') throw new Error('Unsupported pending operation.');
+    if (op?.mode === 'svg') {
+      const step = op.steps[0];
+      if (step?.mode !== 'generate' && !(step?.mode === 'geometry' && step.path &&
+          ['move', 'pivot', 'remove', 'anchors', 'replacePart'].includes(step.edit?.action))) {
+        throw new Error('Unsupported pending SVG operation.');
+      }
+    }
+    this.creationMode = op?.mode ?? (data?.svgSource ? 'svg' : 'png');
     this.phase = this.restingPhase();
   }
   private restingPhase(): Phase {
     return this.data ? 'STAGED' : this.workspace.awaiting ? 'AWAITING_CONFIRM' : 'BLANK_NEW';
   }
 
-  private async run(phase: Phase, action: (signal: AbortSignal) => Promise<void>) {
-    if (this.busy) return;
+  private async run(phase: Phase, action: (signal: AbortSignal) => Promise<void>): Promise<CommandResult> {
+    const w = this.workspace;
+    const previous = w.activeVersion;
+    const before = w.revision ?? 0;
+    if (this.busy)
+      return {
+        status: 'not-applied',
+        version: previous,
+        revision: before,
+        display: 'unchanged',
+        error: 'Busy',
+      };
+    this.effects = { display: 'unchanged' };
+    let conflict = false;
     const controller = (this.controller = new AbortController());
     const signal = AbortSignal.any([controller.signal, this.adapter.signal]);
     this.phase = phase;
@@ -122,12 +156,14 @@ export class DirectorSession {
         if (!lock) throw new Error('This character is busy in another window.');
         const saved = await this.store.read(this.id);
         if (
-          saved &&
-          (saved.nextVersion !== this.workspace.nextVersion ||
-            saved.activeVersion !== this.workspace.activeVersion ||
-            saved.planRevision !== this.workspace.planRevision)
+          (!saved && before !== 0) ||
+          (saved &&
+            ((saved.revision ?? 0) !== before ||
+              saved.nextVersion !== this.workspace.nextVersion ||
+              saved.activeVersion !== this.workspace.activeVersion ||
+              saved.planRevision !== this.workspace.planRevision))
         )
-          throw new Error('Character changed. Reopen the project.');
+          throw new WorkspaceConflict();
         signal.throwIfAborted();
         try {
           await action(signal);
@@ -139,6 +175,7 @@ export class DirectorSession {
         }
       });
     } catch (e) {
+      conflict = e instanceof WorkspaceConflict;
       if (!this.adapter.signal.aborted) this.error = e instanceof Error ? e.message : String(e);
     } finally {
       this.controller = undefined;
@@ -147,6 +184,49 @@ export class DirectorSession {
       this.phase = this.restingPhase();
       this.notify();
     }
+    const saved = w.activeVersion !== previous && (w.revision ?? 0) > before;
+    return {
+      status: conflict
+        ? 'conflict'
+        : saved && this.effects.display !== 'unchanged'
+          ? 'committed'
+          : w.activeOperation
+            ? 'pending'
+            : 'not-applied',
+      version: w.activeVersion,
+      revision: w.revision ?? 0,
+      ...this.effects,
+      ...(this.error && { error: this.error }),
+    };
+  }
+  private readonly maintenanceWarning = (error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    this.error = (this.locale.startsWith('zh') ? '版本已保存，索引或历史清理失败。' :
+      'Version saved. Index or history cleanup failed. ') + detail;
+  };
+
+  private async showSaved(v: Version) {
+    this.data = v;
+    this.displayFailed = undefined;
+    this.notify();
+    try {
+      await this.host.stage(v);
+      this.effects.display = 'shown';
+    } catch (e) {
+      this.displayFailed = v.version;
+      this.effects.display = 'failed';
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+  }
+  async redisplay() {
+    const result = await this.run('EDITING', async () => {
+      if (this.displayFailed !== this.workspace.activeVersion)
+        throw Error('No saved version waiting to be displayed.');
+      await this.showSaved(await this.store.version(this.id, this.displayFailed));
+    });
+    if (result.status === 'not-applied' && result.display === 'shown')
+      return { ...result, status: 'displayed' as const, display: 'shown' as const };
+    return result;
   }
 
   stop() {
@@ -367,21 +447,20 @@ export class DirectorSession {
       base.avatar,
       'Original',
       signal,
+      undefined,
+      this.maintenanceWarning,
     );
     this.data = version;
   }
 
   adjust(edit: GeometryEdit | { action: 'recut' | 'anchors'; anchors: Anchors }) {
-    return this.run('EDITING', async (signal) =>
-      this.edit(
-        edit,
-        this.data?.svgSource ? undefined : await this.director().catch(() => undefined),
-        signal,
-      ),
-    );
+    return this.run('EDITING', (signal) => this.edit(edit, undefined, signal));
   }
   private async edit(
-    edit: GeometryEdit | { action: 'recut' | 'anchors'; anchors: Anchors },
+    edit:
+      | GeometryEdit
+      | { action: 'recut' | 'anchors'; anchors: Anchors }
+      | { action: 'replacePart'; partId: string; reference: string },
     director: DirectorSelection | undefined,
     signal: AbortSignal,
   ) {
@@ -403,7 +482,7 @@ export class DirectorSession {
             targetKind: 'svg',
             targetId: 'svg',
             path: this.data.svgSource,
-            jobId: data.svgJobId!,
+            ...(data.svgJobId && {jobId:data.svgJobId}),
             edit: 'anchors' in edit ? { action: 'anchors', anchors: edit.anchors } : edit,
           },
         ],
@@ -413,6 +492,7 @@ export class DirectorSession {
       await this.store.save(this.workspace);
       return this.executeSvg(op, signal, false);
     }
+    if (edit.action === 'replacePart' || this.data.svgSource) throw new Error('Unsupported local edit.');
     const geometry = 'anchors' in edit ? null : editGeometry(this.data, edit);
     if (edit.action === 'anchors') throw new Error('Select a vector character.');
     await this.makePrivate(signal);
@@ -424,11 +504,15 @@ export class DirectorSession {
   }
   replace(targetKind: LayerTarget['targetKind'], targetId: string, png: Bytes) {
     return this.run('EDITING', async (signal) => {
+      if (!this.data || this.workspace.activeOperation) throw new Error('No editable character.');
+      if (this.data.svgSource && targetKind !== 'part') throw new Error('Choose a vector part.');
       const paths = await this.attach([png], signal);
+      if (this.data.svgSource)
+        return this.edit({ action: 'replacePart', partId: targetId, reference: paths[0] }, undefined, signal);
       await this.editLayers(
         [{ targetKind, targetId, mode: 'replace', instruction: '', references: [1] }],
         paths,
-        this.data?.svgSource ? undefined : await this.director().catch(() => undefined),
+        undefined,
         undefined,
         signal,
       );
@@ -445,7 +529,7 @@ export class DirectorSession {
     if (!image && steps.some((step) => step.mode === 'generate'))
       throw new Error('Choose an artist in Nimi.');
     await this.makePrivate(signal);
-    const op: PngOperation = { mode: 'png', kind: 'edit', images, steps, quick: false };
+    const op: PngOperation = { mode: 'png', kind: 'edit', images, steps, quick: !director };
     this.workspace.activeOperation = op;
     await this.store.save(this.workspace);
     await this.execute(op, image, director, signal);
@@ -519,15 +603,15 @@ export class DirectorSession {
       signal.throwIfAborted();
       delete op.failure;
       this.notify();
-      // Local geometry changes retain the original layer bytes and contract.
+      // Local edits retain the source illustration and its contract.
       // They still need the same pose, semantic and clip checks before publication.
       const { candidate, checks } =
         step.mode === 'geometry'
-          ? this.geometryCandidate(step.edit)
+          ? await this.localSvgCandidate(step.edit)
           : await this.production.svg(step.path!, w, op.traits);
       const { data } = candidate;
       data.svgSource = step.path!;
-      data.svgJobId = step.jobId!;
+      if (step.jobId) data.svgJobId = step.jobId;
       data.contractVersion = op.contractVersion;
       signal.throwIfAborted();
       const { seams, preview, clips } = await this.host.inspect(candidate);
@@ -579,13 +663,27 @@ export class DirectorSession {
     }
   }
 
-  private geometryCandidate(edit: GeometryEdit | { action: 'anchors'; anchors: Anchors }) {
+  private async localSvgCandidate(edit: Extract<SvgStep, { mode: 'geometry' }>['edit']) {
     if (!this.data?.svgReview) throw new Error('No vector layer review available.');
     const data =
-      edit.action === 'anchors' ? adjustSvgLandmarks(this.data, edit.anchors) : editGeometry(this.data, edit);
+      edit.action === 'replacePart'
+        ? { ...this.data }
+        : edit.action === 'anchors'
+          ? adjustSvgLandmarks(this.data, edit.anchors)
+          : editGeometry(this.data, edit);
+    const candidate: Candidate = { data, textures: new Map(), avatar: null };
+    if (edit.action === 'replacePart') {
+      if (!edit.reference.startsWith(folder(this.id) + '/attachments/')) throw Error('Invalid part source.');
+      await this.production.replacePart(
+        candidate,
+        edit.partId,
+        await this.adapter.readAsset(edit.reference),
+        false,
+      );
+    }
     return {
-      candidate: { data, textures: new Map<string, Bytes>(), avatar: null },
-      checks: { ...this.data.svgReview, layers: data.rig.parts.length },
+      candidate,
+      checks: { ...this.data.svgReview, layers: candidate.data.rig.parts.length },
     };
   }
 
@@ -607,28 +705,30 @@ export class DirectorSession {
     const previousVersion = w.activeVersion;
     const result = { ...review, decision: manual ? ('manual' as const) : ('automatic' as const) };
     const run =
-      op.steps[0].mode === 'geometry'
+      op.steps[0].mode !== 'generate'
         ? undefined
         : {
             jobs: [op.steps[0].jobId!],
             artist: op.steps[0].submission!.selection.modelSummary,
             failed: [],
           };
+    const currentPortrait =
+      op.steps[0].mode === 'geometry' ? await this.host.preview(data, true, textures) : avatar;
+    signal.throwIfAborted();
     const v = await this.store.publish(
       w,
       { ...data, svgReview: result },
       textures,
-      avatar,
+      currentPortrait,
       op.instruction || 'SVG',
       signal,
       run,
+      this.maintenanceWarning,
     );
     this.svgPending = undefined;
-    this.data = v;
-    this.notify();
-    await this.host.stage(v);
+    await this.showSaved(v);
     const path = folder(w.id) + '/qa/stage_v' + v.version + '.png';
-    await this.adapter.writeAsset(path, preview, false);
+    await this.savePreview(path, preview);
     await this.record({
       role: 'assistant',
       notice: 'published',
@@ -815,9 +915,14 @@ ${TRANSPARENCY_AND_CANVAS}`;
   private async restoreVersion(n: number) {
     if (this.workspace.activeOperation) throw new Error('Finish this edit before restoring a version.');
     const v = await this.store.rollback(this.workspace, n);
-    this.data = v;
-    await this.host.stage(v);
+    await this.showSaved(v);
     await this.record({ role: 'assistant', text: '', version: v.version, notice: 'restored' });
+  }
+
+  private async savePreview(path: string, preview: Bytes) {
+    this.effects.preview = 'failed';
+    await this.adapter.writeAsset(path, preview, false);
+    this.effects.preview = 'saved';
   }
 
   private async assembleAndStage(
@@ -854,14 +959,13 @@ ${TRANSPARENCY_AND_CANVAS}`;
       summary,
       signal,
       run,
+      this.maintenanceWarning,
     );
-    this.data = v;
-    this.notify();
-    await this.host.stage(v);
+    await this.showSaved(v);
     signal.throwIfAborted();
     try {
       const path = `${folder(w.id)}/qa/stage_v${v.version}.png`;
-      await this.adapter.writeAsset(path, preview, false);
+      await this.savePreview(path, preview);
       await this.record({
         role: 'assistant',
         text: '',
@@ -870,7 +974,11 @@ ${TRANSPARENCY_AND_CANVAS}`;
         images: [path],
         ...(run && { failed: run.failed }),
       });
-      if (director) await this.observePoses(v, path, director, signal);
+      if (director && this.effects.display === 'shown') {
+        this.effects.comment = 'failed';
+        await this.observePoses(v, path, director, signal);
+        this.effects.comment = 'complete';
+      }
     } catch (err) {
       if (signal.aborted) throw err;
       await this.record({ role: 'assistant', text: '', notice: 'reviewFailed', version: v.version });

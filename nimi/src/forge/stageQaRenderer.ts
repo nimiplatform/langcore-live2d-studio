@@ -126,7 +126,7 @@ export const SEAM_POSES: readonly StageQaPoseSpec[] = [
 ];
 
 type Reader = Pick<NimiStudioAdapter, 'readAsset'>;
-type Stage = {
+export type Stage = {
   canvas: HTMLCanvasElement;
   renderer: Live2DWebGLRenderer;
   manifest: ReturnType<typeof parseRigManifest>;
@@ -136,7 +136,7 @@ type Stage = {
 // Load the whole rig once, preserving the renderer's shared pivots even when
 // isolating a single part. The manifest and its visibility are private to this pass.
 export async function withStage<T>(
-  adapter: Reader,
+  adapter: Reader | null,
   data: CharacterData,
   textures: ReadonlyMap<string, Bytes>,
   inspect: (stage: Stage) => Promise<T>,
@@ -149,7 +149,8 @@ export async function withStage<T>(
   try {
     const parts = [];
     for (const part of data.rig.parts) {
-      const bytes = textures.get(part.id) ?? (await adapter.readAsset(data.assets[part.id]));
+      const bytes = textures.get(part.id) ?? (await adapter?.readAsset(data.assets[part.id]));
+      if (!bytes) throw new Error('Missing stage texture: ' + part.id);
       const src = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
       urls.push(src);
       parts.push({ ...part, src });
@@ -351,7 +352,7 @@ export function inspectCandidate(adapter: Reader, candidate: Candidate) {
   });
 }
 
-async function canvasPng(canvas: HTMLCanvasElement) {
+export async function canvasPng(canvas: HTMLCanvasElement) {
   const blob = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob(
       (value) => (value ? resolve(value) : reject(new Error('Stage PNG encoding failed.'))),

@@ -1,4 +1,6 @@
 import { createRoot } from 'react-dom/client';
+import { getLocalIntegrationProvider } from '@nimiplatform/sdk/app';
+import { ReviewProvider } from './forge/reviewProvider';
 import { waitForNimiShell, type NimiAppScope } from '@nimiplatform/app-shell';
 import { clearLocalCharacterPacks, clearRemoteCharacterPacks } from '../../src/characters/registry';
 import { configureNimiSpeech } from '../../src/engine/speech';
@@ -46,7 +48,14 @@ function show(scope: NimiAppScope | null, viewKey: string | null) {
   void openStudioPreferences(adapter, signal, report)
     .then(async (preferences) => {
       if (signal.aborted || scope?.signal.aborted) return;
-      const manager = adapter ? new WorkspaceManager(adapter) : null;
+      const provider = scope && shell.bootstrap.carrier === 'managed-web'
+        ? getLocalIntegrationProvider(scope.client) : null;
+      const review = provider && adapter && scope
+        ? new ReviewProvider(provider, scope.client.storage, adapter, AbortSignal.any([signal, scope.signal]),
+            async (...args) => (await import('./forge/poseReview')).reviewPoses(...args))
+        : undefined;
+      if (review) void review.cleanExpired().catch(report);
+      const manager = adapter ? new WorkspaceManager(adapter, review) : null;
       await manager?.restore(report, current);
       if (signal.aborted || scope?.signal.aborted) return;
       current = manager ?? undefined;

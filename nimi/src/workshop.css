@@ -89,6 +89,12 @@ body:has([data-tour="inspector"][data-tab="create"]) section[data-tour="workshop
 .creation-menu summary { display:flex; justify-content:flex-start; width:100%; padding:9px 4px; }
 .creation-menu summary::after { content:'+'; margin-left:auto; }
 .creation-menu details[open] summary::after { content:'−'; }
+.creation-menu .pose-review[open] { display:grid; gap:9px; }
+.pose-review p { margin:0; line-height:1.6; }
+.pose-review a { display:grid; gap:6px; text-align:center; font-size:12px; }
+.pose-review img { display:block; width:100%; height:auto; border-radius:8px; }
+.pose-review .creation-wide { margin-top:5px; border-top:1px solid var(--line); }
+.pose-review [aria-pressed=true]::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--accent); }
 .creation-menu svg { width:15px; height:15px; }
 .creation-menu .creation-row { margin:6px 0; }
 .creation-menu :is(input[type=number],select) { background:var(--paper); border:1px solid var(--line); padding:6px; border-radius:8px; }

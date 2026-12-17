@@ -52,8 +52,10 @@ export interface ChatMessage {
 }
 export interface Workspace {
   id: string;
+  // The active content version can go backwards. The editing basis cannot.
+  revision?: number;
   name: string;
-  origin: 'new' | 'legacy' | 'copy';
+  origin: 'new' | 'copy';
   sourceId?: string;
   activeVersion: number;
   nextVersion: number;
@@ -69,7 +71,7 @@ export interface WorkspaceRow {
   id: string;
   name: string;
   ready: boolean;
-  legacy?: string;
+  archive?: true;
 }
 export function newWorkspace(
   name: string,
@@ -80,6 +82,7 @@ export function newWorkspace(
     id,
     name,
     origin,
+    revision: 0,
     nextVersion: 1,
     activeVersion: 0,
     keptVersions: [],
@@ -114,6 +117,12 @@ export function boundedChat(messages: ChatMessage[]): ChatMessage[] {
   return kept;
 }
 
+export class WorkspaceConflict extends Error {
+  constructor() {
+    super('Character changed. Reopen the project.');
+  }
+}
+
 export class WorkspaceStore {
   readonly adapter: NimiStudioAdapter;
   constructor(adapter: NimiStudioAdapter) {
@@ -122,12 +131,14 @@ export class WorkspaceStore {
 
   async list(): Promise<WorkspaceRow[]> {
     const rows = ((await this.adapter.readJson('workspaces/index.json')) ?? []) as WorkspaceRow[];
-    const legacy = (await this.adapter.readJson('forge/index.json')) ?? [];
-    if (!Array.isArray(rows) || !Array.isArray(legacy)) throw new Error('Invalid character index.');
+    // The ZIP importer publishes playable packs, not editor projects.
+    const packs = (await this.adapter.readJson('forge/index.json')) ?? [];
+    if (!Array.isArray(rows) || !Array.isArray(packs)) throw new Error('Invalid character index.');
     const seen = new Set(rows.map((r) => r.id));
-    for (const row of legacy) {
-      if (row.packReady && !seen.has(row.packId)) {
-        rows.push({ id: row.packId, name: row.name, ready: true, legacy: row.recipe ?? 'legacy' });
+    for (const pack of packs) {
+      if (pack.packReady && !seen.has(pack.packId)) {
+        rows.push({ id: pack.packId, name: pack.name, ready: true, archive: true });
+        seen.add(pack.packId);
       }
     }
     return rows;
@@ -145,13 +156,28 @@ export class WorkspaceStore {
 
   async read(id: string) {
     const w = (await this.adapter.readJson(folder(id) + '/workspace.json')) as Workspace | null;
-    if (w && (w.id !== id || !Number.isSafeInteger(w.nextVersion) || !Array.isArray(w.keptVersions))) {
+    if (
+      w &&
+      (w.id !== id ||
+        !Number.isSafeInteger(w.nextVersion) ||
+        !Array.isArray(w.keptVersions) ||
+        !Number.isSafeInteger(w.revision ?? 0) ||
+        (w.revision ?? 0) < 0)
+    ) {
       throw new Error('Invalid workspace.');
     }
     return w;
   }
-  save(w: Workspace) {
-    return this.adapter.writeJson(folder(w.id) + '/workspace.json', w);
+  async save(w: Workspace) {
+    const expected = w.revision ?? 0;
+    const path = folder(w.id) + '/workspace.json';
+    // Serialize the final read and write across same-origin windows, including
+    // work queue checkpoints that can be taken outside an edit command.
+    await navigator.locks.request(path, { signal: this.adapter.signal }, async () => {
+      if (((await this.read(w.id))?.revision ?? 0) !== expected) throw new WorkspaceConflict();
+      await this.adapter.writeJson(path, { ...w, revision: expected + 1 });
+      w.revision = expected + 1;
+    });
   }
   async chat(id: string) {
     return ((await this.adapter.readJson(folder(id) + '/chat.json')) ?? []) as ChatMessage[];
@@ -193,6 +219,7 @@ export class WorkspaceStore {
     summary: string,
     signal: AbortSignal,
     run?: Workspace['lastRun'],
+    onMaintenanceError?: (error: unknown) => void,
   ) {
     const dir = folder(w.id);
     validateRig(data.rig, data.pack.props);
@@ -233,8 +260,15 @@ export class WorkspaceStore {
     Object.assign(w, next);
     delete w.activeOperation;
     delete w.awaiting;
-    await this.index(w);
-    if (oldest) await this.prune(w, oldest);
+    // The workspace head is the commit point. Never turn an index or pruning
+    // failure into a retry of the edit that produced this immutable version.
+    try {
+      await this.index(w);
+      if (oldest) await this.prune(w, oldest);
+    } catch (error) {
+      if (!onMaintenanceError) throw error;
+      onMaintenanceError(error);
+    }
     return v;
   }
 

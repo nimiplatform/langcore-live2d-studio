@@ -24,13 +24,15 @@ export type SvgStep = Receipt & {
     | { mode: 'generate' }
     | {
         mode: 'geometry';
-        edit: GeometryEdit | { action: 'anchors'; anchors: Anchors };
+        edit:
+          | GeometryEdit
+          | { action: 'anchors'; anchors: Anchors }
+          | { action: 'replacePart'; partId: string; reference: string };
         path: string;
-        jobId: string;
       }
   );
 export interface PngOperation {
-  mode?: 'png'; // Older saved layer projects have no mode.
+  mode: 'png';
   kind: 'build' | 'edit';
   images: string[];
   steps: ImageStep[];

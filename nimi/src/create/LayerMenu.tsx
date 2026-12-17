@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ReviewTools } from './ReviewTools';
 import { ArrowUpLeft, Check, Download, FileUp, History, Layers, ScanFace, X } from 'lucide-react';
 import type { CreationStage } from '../../../src/App';
 import { AnchorAdjustOverlay } from '../AnchorAdjustOverlay';
@@ -79,6 +80,7 @@ export function LayerMenu({
           <X size={16} />
         </button>
       </header>
+      <ReviewTools provider={manager.reviewProvider} />
       <fieldset disabled={locked}>
         <div className="creation-row">
           <label className="creation-file">
@@ -100,7 +102,7 @@ export function LayerMenu({
               }}
             />
           </label>
-          {data && (w.activeVersion || w.origin === 'legacy' || rows.some((r) => r.id === w.sourceId)) && (
+          {data && (w.activeVersion || rows.some((r) => r.id === w.sourceId)) && (
             <button
               onClick={() =>
                 void run(async () => {

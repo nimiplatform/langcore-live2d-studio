@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { newWorkspace, WorkspaceStore } from '../src/forge/workspaceStore.ts';
 import { DirectorSession } from '../src/forge/directorSession.ts';
+import { Production } from '../src/forge/production.ts';
 import { svgPrompt, svgNoteLimit, safeEyeGaze } from '../src/forge/svgPlan.ts';
 import { assessSvg, svgClips } from '../src/forge/svgReview.ts';
 import { SVG_PROMPTS } from '../src/svgPoc/contractPrompt.ts';
@@ -132,6 +133,10 @@ function scenario() {
       staged.push(v.version);
     },
     inspect: async () => inspection,
+    preview: async (data,neutral,textures) => {
+      assert.equal(neutral,true);
+      return textures.get('body_inner') ?? Uint8Array.of(data.rig.parts[0].bounds.x);
+    },
   };
   const open = (ws = w, data = null) => new DirectorSession(store, ws, data, host, production);
   Object.assign(adapter, {
@@ -187,6 +192,19 @@ function scenario() {
     generate,
   };
 }
+
+test('unsupported pending work cannot be reinterpreted as a generation or a layer edit', () => {
+  const { open, w, jobs, staged } = scenario();
+  for (const activeOperation of [
+    { kind: 'build', steps: [] },
+    { mode: 'svg', steps: [{ mode: 'import', path: 'source.svg' }] },
+    { mode: 'svg', steps: [{ mode: 'geometry', path: 'source.svg', edit: { action: 'retouch' } }] },
+  ]) {
+    assert.throws(() => open({ ...w, activeOperation }), /Unsupported pending/);
+  }
+  assert.deepEqual(jobs, []);
+  assert.deepEqual(staged, []);
+});
 
 test('clean SVG stages once, saves its source, and revisions roll back without sharing textures', async () => {
   const { s, store, adapter, w, generate, staged, jobs } = scenario();
@@ -259,6 +277,57 @@ for (const reason of [
     assert.equal(jobs.length, 3);
   });
 }
+
+test('replacing a highlight uses current clip checks, including restore and manual acceptance', async () => {
+  const { s, generate, adapter, inspection, jobs, staged, open, store, w } = scenario();
+  const svg = s.production.svg;
+  const replacement = Uint8Array.of(8, 9);
+  const highlight = 'eye_R_highlight_main';
+  const production = new Production(adapter, {
+    decodePng: async () => ({ width: 1, height: 1, data: Uint8Array.of(1, 2, 3, 255) }),
+  });
+  s.production.replacePart = production.replacePart.bind(production);
+  s.production.svg = async (...args) => {
+    const result = await svg(...args);
+    const { textures, data } = result.candidate;
+    data.rig.parts.push({ ...data.rig.parts[0], id: highlight, src: './parts/' + highlight + '.png' });
+    textures.set(highlight, Uint8Array.of(3));
+    return result;
+  };
+  await generate();
+  const original = s.data;
+  inspection.clips[1].changedInside = 0;
+  const receipt = await s.replace('part', highlight, replacement);
+  assert.equal(receipt.status, 'pending', s.error);
+  assert.deepEqual(s.svgPending.review.masks, [highlight]);
+  assert.equal(w.activeVersion, 1);
+  assert.deepEqual(staged, [1]);
+  const resumed = open(await store.read(w.id), original);
+  await resumed.reattach();
+  assert.deepEqual(resumed.svgPending.candidate.textures.get(highlight), replacement);
+  assert.equal((await resumed.applySvg()).status, 'committed');
+  assert.equal(resumed.data.svgReview.decision, 'manual');
+  assert.notEqual(original.assets[highlight], resumed.data.assets[highlight]);
+  assert.equal(original.assets.body_inner, resumed.data.assets.body_inner);
+  inspection.clips[1].changedInside = 32;
+  const next = await resumed.replace('part', highlight, Uint8Array.of(5, 6));
+  assert.equal(next.status, 'committed');
+  assert.equal(resumed.data.svgReview.decision, 'automatic');
+  assert.equal(jobs.length, 1);
+});
+
+test('an edit without a new reference uses the current rendered portrait', async () => {
+  const { s, generate, jobs, adapter } = scenario();
+  await generate();
+  const first = s.data;
+  await s.adjust({ action: 'move', partId: 'body_inner', dx: 4, dy: 0 });
+  const current = s.data;
+  assert.notEqual(current.avatar, first.avatar);
+  assert.equal(current.svgSource, first.svgSource);
+  assert.deepEqual(await adapter.readAsset(current.avatar), Uint8Array.of(24));
+  await s.generateSvg('Use this pose', [], '10');
+  assert.deepEqual(jobs[1].referenceArtifactIds, [current.avatar]);
+});
 
 test('missing clip proof or a wrong parent cannot produce a green candidate', () => {
   const { checks, inspection } = scenario();

@@ -36,13 +36,13 @@ test('rollback never reuses numbers, pruning retains shared textures, failed pub
   assert.equal((await storedCharacter(a, w.id)).version, 6);
   assert.equal((await publish(v, ['star'])).version, 8);
 });
-test('legacy packs remain read-only, visible alongside new projects', async () => {
+test('playable packs stay visible as read-only sources, independent of project metadata', async () => {
   const a = memoryAdapter(),
     store = new WorkspaceStore(a);
   a.files.set('forge/index.json', [{ packId: 'old', packReady: true, name: 'M1' }]);
   a.files.set('characters/old/pack.json', { id: 'old' });
   a.files.set('characters/old/rig.json', { schema: 2 });
-  assert.equal((await store.list())[0].id, 'old');
+  assert.deepEqual((await store.list())[0], { id: 'old', name: 'M1', ready: true, archive: true });
   assert.equal((await storedCharacter(a, 'old')).pack.id, 'old');
   assert.equal(a.files.size, 3);
 });

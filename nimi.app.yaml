@@ -17,6 +17,7 @@ access_mode: guest-preview
 surface_tone: auto
 app_access:
   - runtime.consume
+  - integration.provide
 ai_slots:
   - slot_id: rig_image
     capability_contract: image.generate

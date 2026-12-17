@@ -21,6 +21,10 @@ Open **Project tools** for the last five versions, ZIP import and export, part p
 
 Before staging a creation or edit, Studio checks how the neck, arms and skirt connect during movement. If a joint fails, the current version stays on stage. Check the affected layers and landmarks. These local checks do not request a redraw. Review fine edges and unusual clothing in the preview.
 
+Use **Project tools → Check and compare poses** to compare one or two ZIPs locally without importing them or using a model. Check the neck close-ups for color differences. Eye and mouth poses are previews only.
+
+On desktop, turn on checks from other apps and authorize the recipient in Home. One operation accepts one or two Studio ZIPs and returns the local pose preview and neck checks. It does not open your library or edit your work. Continue editing and exporting in Studio.
+
 ## Data and costs
 
 The current account’s App storage holds your projects, original SVG files, recent chat, attachments, previews and studio preferences. Your selected models receive the relevant requests and images, including attached backgrounds, other characters on stage and pose previews. Image and text requests may incur charges. Only use artwork you have permission to send. Modified demo artwork is for personal non-commercial use and may not be redistributed.

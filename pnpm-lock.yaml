@@ -4,6 +4,10 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@nimiplatform/sdk': file:.nimi/local/nimiplatform-sdk-0.26.2.tgz
+  '@nimiplatform/app-shell': file:.nimi/local/nimiplatform-app-shell-0.26.2.tgz
+
 importers:
 
   .:
@@ -12,11 +16,11 @@ importers:
         specifier: 0.10.35
         version: 0.10.35
       '@nimiplatform/app-shell':
-        specifier: ^0.26.0-rc.1
-        version: 0.26.0-rc.1
+        specifier: file:.nimi/local/nimiplatform-app-shell-0.26.2.tgz
+        version: file:.nimi/local/nimiplatform-app-shell-0.26.2.tgz
       '@nimiplatform/sdk':
-        specifier: ^0.26.0-rc.1
-        version: 0.26.0-rc.1
+        specifier: file:.nimi/local/nimiplatform-sdk-0.26.2.tgz
+        version: file:.nimi/local/nimiplatform-sdk-0.26.2.tgz
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
@@ -209,8 +213,9 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
 
-  '@nimiplatform/app-shell@0.26.0-rc.1':
-    resolution: {integrity: sha512-LbqYDLdR243Q2u2cBGm8B4kluaTzpTz/HkMFPXcnUwWfmxY7oVa6rOC3qrA9qt1m9Yk21HjpRUSr5ML6V7nKYw==}
+  '@nimiplatform/app-shell@file:.nimi/local/nimiplatform-app-shell-0.26.2.tgz':
+    resolution: {integrity: sha512-qceELGQmRbTaT/iQoQmGvOxAnMPiAcYW4a/SXbjp+WACObBS5LIdbZkTsITk5yDifRAEbTQ//rc73T+MWWo80Q==, tarball: file:.nimi/local/nimiplatform-app-shell-0.26.2.tgz}
+    version: 0.26.2
     peerDependencies:
       '@capacitor/app': ^8.0.0
       '@capacitor/browser': ^8.0.0
@@ -238,8 +243,9 @@ packages:
     engines: {node: '>=24.0.0', pnpm: '>=10.0.0'}
     hasBin: true
 
-  '@nimiplatform/sdk@0.26.0-rc.1':
-    resolution: {integrity: sha512-P/sANNklD14D3QR0guuT5C+fMrcgKhNK3E0VYzwGmKmHf+hxvAXJ4+qYxDwnLAg0es8pOQ2Vm/sB1pzLeH69Bg==}
+  '@nimiplatform/sdk@file:.nimi/local/nimiplatform-sdk-0.26.2.tgz':
+    resolution: {integrity: sha512-COgEwIcCwTXGSCTYFWMA8Fvv+Zu1riVmffkdkO2Thha+DT7LAI7a1sTq3/qvYRvkRw2C9c/KSukR1DUkZ0tijw==, tarball: file:.nimi/local/nimiplatform-sdk-0.26.2.tgz}
+    version: 0.26.2
     peerDependencies:
       '@grpc/grpc-js': ^1.14.4
     peerDependenciesMeta:
@@ -1119,9 +1125,9 @@ snapshots:
       '@tybys/wasm-util': 0.10.5
     optional: true
 
-  '@nimiplatform/app-shell@0.26.0-rc.1':
+  '@nimiplatform/app-shell@file:.nimi/local/nimiplatform-app-shell-0.26.2.tgz':
     dependencies:
-      '@nimiplatform/sdk': 0.26.0-rc.1
+      '@nimiplatform/sdk': file:.nimi/local/nimiplatform-sdk-0.26.2.tgz
     transitivePeerDependencies:
       - '@grpc/grpc-js'
 
@@ -1140,7 +1146,7 @@ snapshots:
       typescript: 5.9.3
       yaml: 2.9.1
 
-  '@nimiplatform/sdk@0.26.0-rc.1':
+  '@nimiplatform/sdk@file:.nimi/local/nimiplatform-sdk-0.26.2.tgz':
     dependencies:
       '@protobuf-ts/runtime': 2.11.1
 
