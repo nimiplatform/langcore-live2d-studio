@@ -1,9 +1,14 @@
 import { createRoot } from 'react-dom/client';
 import { getLocalIntegrationProvider } from '@nimiplatform/sdk/app';
 import { ReviewProvider } from './forge/reviewProvider';
-import { waitForNimiShell, type NimiAppScope } from '@nimiplatform/app-shell';
+import {
+  isNimiConnectionRequiredResult,
+  requireNimiRuntime,
+  waitForNimiShell,
+  type NimiShellElement,
+} from '@nimiplatform/app-shell';
 import { clearLocalCharacterPacks, clearRemoteCharacterPacks } from '../../src/characters/registry';
-import { configureNimiSpeech } from '../../src/engine/speech';
+import { configureNimiSpeech, getSpeechEngine } from '../../src/engine/speech';
 import { StudioPreferencesContext } from '../../src/studioPreferences';
 import { openStudioPreferences } from './studioPreferences';
 import { I18nProvider } from '../../src/i18n/translations';
@@ -13,33 +18,66 @@ import { WorkspaceManager } from './forge/workspaceManager';
 import './workshop.css';
 import { createStudioAdapter } from './nimiAdapter';
 import { Studio } from './create/CreateSidebar';
+import {
+  INITIAL_SHELL_VIEW_STATE,
+  isDesktopCarrier,
+  planScopeTransition,
+  shouldClearRevocationOnStateChange,
+  type ScopeTransitionInput,
+  type ShellViewState,
+} from './shellLifecycle';
 
 const root = createRoot(document.getElementById('root')!);
 
 let lifetime = new AbortController();
-let active: NimiAppScope | null | undefined;
-let view: string | null | undefined;
+let viewState: ShellViewState = INITIAL_SHELL_VIEW_STATE;
 let current: WorkspaceManager | undefined;
-function show(scope: NimiAppScope | null, viewKey: string | null) {
-  if (active === scope && view === viewKey) return;
-  const retained = !!viewKey && viewKey === view;
-  view = viewKey;
-  active = scope;
+let shellRef: NimiShellElement | null = null;
+
+function applyTransition(input: ScopeTransitionInput) {
+  const action = planScopeTransition(viewState, input);
+  viewState = action.next;
+  if (action.kind === 'noop') return;
+  if (action.kind === 'clear-revocation') {
+    feedback.textContent = '';
+    return;
+  }
   configureNimiSpeech(null);
-  // A retained Web view owns the canvas and unsent work. Only its old
-  // connection has ended. New operations must wait for a fresh adapter.
-  if (retained && !scope) return;
+  // A retained Web view owns the canvas and unsent work across transient disconnects.
+  // Its old connection has ended; new operations wait for a fresh adapter on reconnect.
+  if (action.kind === 'retain-offline') return;
+
   lifetime.abort();
   lifetime = new AbortController();
   const { signal } = lifetime;
-  if (!retained) {
+  if (action.clearPrivateData || !action.preserveWorkspace) {
     current = undefined;
     root.render(null);
     clearRemoteCharacterPacks();
     clearLocalCharacterPacks();
+    if (action.clearPrivateData) {
+      getSpeechEngine().draft = '';
+    }
   }
+  const { scope, viewKey } = action.next;
   const adapter = scope ? createStudioAdapter(scope) : null;
-  configureNimiSpeech(adapter?.synthesizeSpeech ?? null);
+  configureNimiSpeech(
+    adapter
+      ? async (text, runSignal) => {
+          const ready = await requireNimiRuntime({
+            feature: 'Character voice',
+            action: 'ai',
+            slotId: 'speech',
+            signal: runSignal,
+          });
+          if (!ready.ok) {
+            if (isNimiConnectionRequiredResult(ready) && ready.prompted) return null;
+            throw new Error('Choose a ready speech model in Nimi.');
+          }
+          return adapter.synthesizeSpeech(text, runSignal);
+        }
+      : null,
+  );
   const report = (error: unknown) => {
     if (signal.aborted || scope?.signal.aborted) return;
     feedback.textContent = error instanceof Error ? error.message : String(error);
@@ -48,15 +86,23 @@ function show(scope: NimiAppScope | null, viewKey: string | null) {
   void openStudioPreferences(adapter, signal, report)
     .then(async (preferences) => {
       if (signal.aborted || scope?.signal.aborted) return;
-      const provider = scope && shell.bootstrap.carrier === 'managed-web'
-        ? getLocalIntegrationProvider(scope.client) : null;
-      const review = provider && adapter && scope
-        ? new ReviewProvider(provider, scope.client.storage, adapter, AbortSignal.any([signal, scope.signal]),
-            async (...args) => (await import('./forge/poseReview')).reviewPoses(...args))
-        : undefined;
+      const provider =
+        scope && isDesktopCarrier(shellRef?.bootstrap.carrier)
+          ? getLocalIntegrationProvider(scope.client)
+          : null;
+      const review =
+        provider && adapter && scope
+          ? new ReviewProvider(
+              provider,
+              scope.client.storage,
+              adapter,
+              AbortSignal.any([signal, scope.signal]),
+              async (...args) => (await import('./forge/poseReview')).reviewPoses(...args),
+            )
+          : undefined;
       if (review) void review.cleanExpired().catch(report);
       const manager = adapter ? new WorkspaceManager(adapter, review) : null;
-      await manager?.restore(report, current);
+      await manager?.restore(report, action.preserveWorkspace ? current : undefined);
       if (signal.aborted || scope?.signal.aborted) return;
       current = manager ?? undefined;
       const canConfigureModels = !scope || Boolean(scope.features.modelSettings);
@@ -79,8 +125,29 @@ const feedback = document.createElement('div');
 feedback.setAttribute('role', 'alert');
 document.getElementById('root')!.before(feedback);
 
-show(null, null);
+applyTransition({ scope: null, viewKey: null, retained: false, reason: 'initial' });
 const shell = await waitForNimiShell();
-shell.addEventListener('nimi:scope-change', ({ detail }) => show(detail.scope, detail.viewKey));
-shell.addEventListener('nimi:revoked', () => show(null, null));
-show(shell.scope, shell.snapshot.webView?.viewKey ?? shell.scope?.viewKey ?? null);
+shellRef = shell;
+shell.addEventListener('nimi:scope-change', ({ detail }) =>
+  applyTransition({
+    scope: detail.scope,
+    viewKey: detail.viewKey,
+    retained: detail.retained,
+    reason: detail.reason,
+  }),
+);
+shell.addEventListener('nimi:revoked', () =>
+  applyTransition({ scope: null, viewKey: null, retained: false, reason: 'revoked' }),
+);
+shell.addEventListener('nimi:state-change', ({ detail }) => {
+  if (shouldClearRevocationOnStateChange(viewState, detail.snapshot)) {
+    applyTransition({ scope: null, viewKey: null, retained: false, reason: 'signed-out' });
+  }
+});
+const initialViewKey = shell.snapshot.webView?.viewKey ?? shell.scope?.viewKey ?? null;
+applyTransition({
+  scope: shell.scope,
+  viewKey: initialViewKey,
+  retained: false,
+  reason: shell.scope ? 'connected' : 'initial',
+});

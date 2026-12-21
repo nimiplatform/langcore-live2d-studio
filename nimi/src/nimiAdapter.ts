@@ -3,6 +3,7 @@ import {
   runtimeAIConfigStructToJson,
   type NimiMediaInputItem,
 } from '@nimiplatform/sdk/ai';
+import { isNimiStorageNotFoundError } from '@nimiplatform/sdk/app';
 import type { DirectorReply, DirectorStatus, NimiStudioAdapter } from './adapterTypes';
 
 function describeResource(resource: {
@@ -265,9 +266,7 @@ export function createStudioAdapter(scope: NimiAppScope): NimiStudioAdapter {
     async readJson(path) {
       try { return (await storage.readJson(path)).value; }
       catch (err) {
-        const error = err as { reasonCode?: string; code?: string };
-        const code = error?.reasonCode ?? error?.code;
-        if (code === 'APP_STORAGE_ENTRY_NOT_FOUND' || code === 'not-found') return null;
+        if (isNimiStorageNotFoundError(err)) return null;
         throw err;
       }
     },

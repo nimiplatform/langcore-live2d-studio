@@ -28,7 +28,7 @@ import {
 import { speechEndpoint, speechEndpointChanged } from './speechEndpoint.ts';
 
 export type SpeechEngineId = 'browser' | 'cloud' | 'nimi';
-type SynthesizeSpeech = (text: string, signal: AbortSignal) => Promise<ArrayBuffer>;
+type SynthesizeSpeech = (text: string, signal: AbortSignal) => Promise<ArrayBuffer | null>;
 export type SpeechStatus = 'idle' | 'preparing' | 'speaking' | 'error';
 export type SpeechErrorCode = 'unsupported' | 'config' | 'network' | 'auth' | 'timeout' | 'unknown';
 
@@ -895,6 +895,10 @@ export class SpeechEngine {
     const buffer = await this.synthesize(text, request.signal);
     if (token !== this.token || request.signal.aborted) return;
     this.speechRequest = null;
+    if (!buffer) {
+      this.finish();
+      return;
+    }
     await this.playSynthesized(
       text,
       buffer,

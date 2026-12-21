@@ -12,7 +12,7 @@ import {
   Scan as ScanNote,
   X,
 } from 'lucide-react';
-import { getNimiShell } from '@nimiplatform/app-shell';
+import { getNimiShell, requireNimiRuntime } from '@nimiplatform/app-shell';
 import App, { type CreationStage } from '../../../src/App';
 import { resolvePackCopy, findCharacterPack } from '../../../src/characters/registry';
 import { useI18n } from '../../../src/i18n/translations';
@@ -162,7 +162,19 @@ function CreateSidebar({
     return (
       <section className="creation">
         <ModelStrip copy={c} canConfigureModels={canConfigureModels} />
-        <div className="creation-welcome">{error || (manager ? c.thinking : c.guest)}</div>
+        <div className="creation-welcome">
+          <p>{error || (manager ? c.thinking : c.guest)}</p>
+          {!manager && !error && (
+            <button
+              type="button"
+              className="create-primary"
+              style={{ marginTop: 10 }}
+              onClick={() => void requireNimiRuntime({ feature: c.create, action: 'ai', slotId: 'rig_image' })}
+            >
+              {c.connectNimi}
+            </button>
+          )}
+        </div>
       </section>
     );
   return (

@@ -368,3 +368,38 @@ test('stream preserves item order, whitespace, carriers and rejects interrupted 
   assert.equal(result.items[1].carrier, carrier);
   assert.equal(result.items[2].toolCall.id, 'call_0');
 });
+
+test('readJson uses carrier-neutral storage not-found detection across web and desktop errors', async () => {
+  for (const error of [
+    { reasonCode: 'APP_STORAGE_ENTRY_NOT_FOUND' },
+    { reasonCode: 'ELECTRON_STANDARD_STORAGE_JSON_NOT_FOUND' },
+    { code: 'not-found' },
+  ]) {
+    const adapter = createStudioAdapter({
+      client: {
+        ai: {},
+        aiConfig: {},
+        storage: {
+          readJson: async () => {
+            throw Object.assign(new Error('missing'), error);
+          },
+        },
+      },
+      signal: new AbortController().signal,
+    });
+    assert.equal(await adapter.readJson('studio/preferences/missing.json'), null);
+  }
+  const failing = createStudioAdapter({
+    client: {
+      ai: {},
+      aiConfig: {},
+      storage: {
+        readJson: async () => {
+          throw Object.assign(new Error('denied'), { reasonCode: 'PERMISSION_DENIED' });
+        },
+      },
+    },
+    signal: new AbortController().signal,
+  });
+  await assert.rejects(failing.readJson('studio/preferences/denied.json'), /denied/);
+});
