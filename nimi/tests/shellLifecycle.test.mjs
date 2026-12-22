@@ -185,10 +185,70 @@ test('late mounting respects revocation and uses the admitted view on desktop an
   assert.equal(late.next.scope, null);
   const guest = initialSessionInput({ revoked: false, view: null });
   assert.equal(guest.reason, 'initial');
+  const guestMounted = planScopeTransition(INITIAL_SHELL_VIEW_STATE, guest);
+  assert.equal(guestMounted.next.revoked, false);
+  assert.equal(guestMounted.next.viewKey, null);
   const scope = fakeScope('connection-2');
   for (const key of ['connection-2', 'web-1-1']) {
     const next = initialSessionInput({ revoked: false, view: { viewKey: key, scope } });
     assert.equal(next.viewKey, key);
     assert.equal(next.scope, scope);
   }
+});
+
+test('Hosted Web rotating scope.viewKey preserves workspace under stable snapshot.view.viewKey and never falls back to ephemeral scope.viewKey', () => {
+  const scopeConn1 = fakeScope('connection-1');
+  const scopeConn2 = fakeScope('connection-2');
+
+  const connected = planScopeTransition(
+    INITIAL_SHELL_VIEW_STATE,
+    initialSessionInput({ revoked: false, view: { viewKey: 'web-1-1', scope: scopeConn1 } }),
+  );
+  assert.equal(connected.kind, 'remount');
+  assert.equal(connected.next.viewKey, 'web-1-1');
+
+  const offline = planScopeTransition(connected.next, {
+    scope: null,
+    viewKey: 'web-1-1',
+    retained: true,
+    reason: 'transient-disconnect',
+  });
+  assert.equal(offline.kind, 'retain-offline');
+  assert.equal(offline.next.viewKey, 'web-1-1');
+
+  const reconnected = planScopeTransition(offline.next, {
+    scope: scopeConn2,
+    viewKey: 'web-1-1',
+    retained: true,
+    reason: 'connected',
+  });
+  assert.equal(reconnected.kind, 'remount');
+  assert.equal(reconnected.preserveWorkspace, true);
+  assert.equal(reconnected.clearPrivateData, false);
+  assert.equal(reconnected.next.viewKey, 'web-1-1');
+  assert.equal(reconnected.next.scope, scopeConn2);
+
+  // Account switch from retained offline view clears private data instead of preserving workspace.
+  const switchedFromOffline = planScopeTransition(offline.next, {
+    scope: fakeScope('connection-3'),
+    viewKey: 'web-2-1',
+    retained: false,
+    reason: 'connected',
+  });
+  assert.equal(switchedFromOffline.kind, 'remount');
+  assert.equal(switchedFromOffline.preserveWorkspace, false);
+  assert.equal(switchedFromOffline.clearPrivateData, true);
+  assert.equal(switchedFromOffline.next.viewKey, 'web-2-1');
+
+  // Missing viewKey never falls back to ephemeral scope.viewKey.
+  const missingViewKey = planScopeTransition(connected.next, {
+    scope: scopeConn2,
+    viewKey: null,
+    retained: true,
+    reason: 'connected',
+  });
+  assert.equal(missingViewKey.kind, 'remount');
+  assert.equal(missingViewKey.preserveWorkspace, false);
+  assert.equal(missingViewKey.clearPrivateData, true);
+  assert.equal(missingViewKey.next.viewKey, null);
 });

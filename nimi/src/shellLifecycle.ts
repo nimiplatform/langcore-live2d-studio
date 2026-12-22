@@ -120,7 +120,7 @@ export function planScopeTransition(
     };
   }
 
-  const nextViewKey = input.viewKey ?? input.scope.viewKey ?? null;
+  const nextViewKey = input.viewKey;
   if (prev.mounted && !prev.revoked && prev.scope === input.scope && prev.viewKey === nextViewKey) {
     return { kind: 'noop', next: prev };
   }
