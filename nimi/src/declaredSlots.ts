@@ -1,4 +1,9 @@
-import type { NimiDeclaredAiSlot } from '@nimiplatform/app-shell';
+import {
+  getNimiShell,
+  waitForNimiShell,
+  type NimiDeclaredAiSlot,
+  type NimiShellElement,
+} from '@nimiplatform/app-shell';
 
 export type StudioLocale = 'en' | 'zh-CN' | 'zh-TW' | 'ja' | 'ko';
 
@@ -79,4 +84,53 @@ export function buildDeclaredAiSlots(locale: StudioLocale): readonly NimiDeclare
       required: false,
     }),
   ]);
+}
+
+export interface SyncDeclaredSlotsOptions {
+  readonly timeoutMs?: number;
+  readonly getShell?: () => Partial<Pick<NimiShellElement, 'setDeclaredSlots'>> | null;
+  readonly waitForShell?: (options: {
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal;
+  }) => Promise<Partial<Pick<NimiShellElement, 'setDeclaredSlots'>> | null>;
+}
+
+/**
+ * Publishes localized AI slot declarations to `<nimi-shell>`.
+ * When `<nimi-shell>` is present in HTML before `shell.js` upgrades the custom element,
+ * `getNimiShell()` returns an un-upgraded `HTMLElement` whose `setDeclaredSlots` is
+ * undefined; wait for shell upgrade instead of throwing in render/effect.
+ */
+export function syncDeclaredAiSlots(
+  locale: StudioLocale,
+  options: SyncDeclaredSlotsOptions = {},
+): () => void {
+  const slots = buildDeclaredAiSlots(locale);
+  const readShell = options.getShell ?? getNimiShell;
+  const awaitShell = options.waitForShell ?? waitForNimiShell;
+  const timeoutMs = options.timeoutMs ?? 8_000;
+
+  const current = readShell();
+  if (typeof current?.setDeclaredSlots === 'function') {
+    current.setDeclaredSlots(slots);
+    return () => {};
+  }
+
+  let cancelled = false;
+  const controller = new AbortController();
+  void awaitShell({ timeoutMs, signal: controller.signal })
+    .then((shell) => {
+      if (cancelled) return;
+      if (typeof shell?.setDeclaredSlots === 'function') {
+        shell.setDeclaredSlots(slots);
+      }
+    })
+    .catch(() => {
+      // Guest preview or effect cleanup before shell upgrade: ignore timeout/abort.
+    });
+
+  return () => {
+    cancelled = true;
+    controller.abort();
+  };
 }

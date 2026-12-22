@@ -12,11 +12,11 @@ import {
   Scan as ScanNote,
   X,
 } from 'lucide-react';
-import { getNimiShell, requireNimiRuntime } from '@nimiplatform/app-shell';
+import { requireNimiRuntime } from '@nimiplatform/app-shell';
 import App, { type CreationStage } from '../../../src/App';
 import { resolvePackCopy, findCharacterPack } from '../../../src/characters/registry';
 import { useI18n } from '../../../src/i18n/translations';
-import { buildDeclaredAiSlots } from '../declaredSlots';
+import { syncDeclaredAiSlots } from '../declaredSlots';
 import { NimiModelPillSlot } from '../NimiModelPillSlot';
 import { forgeCopy, type ForgeCopy } from '../forge/forgeI18n';
 import { decodeInputImageToPng } from '../forge/imageNormalize';
@@ -64,9 +64,7 @@ export function Studio({
 }) {
   const { locale } = useI18n();
   const copy = forgeCopy[locale];
-  useEffect(() => {
-    getNimiShell()?.setDeclaredSlots(buildDeclaredAiSlots(locale));
-  }, [locale, manager]);
+  useEffect(() => syncDeclaredAiSlots(locale), [locale, manager]);
   // The upstream app exposes its stage callbacks only while Create is mounted.
   // Reopen that tab when a saved vector job is being observed after a reload.
   useEffect(() => {

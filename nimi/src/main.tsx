@@ -127,24 +127,29 @@ feedback.setAttribute('role', 'alert');
 document.getElementById('root')!.before(feedback);
 
 applyTransition({ scope: null, viewKey: null, retained: false, reason: 'initial' });
-const shell = await waitForNimiShell();
-shellRef = shell;
-shell.addEventListener('nimi:scope-change', ({ detail }) =>
-  applyTransition({
-    scope: detail.scope,
-    viewKey: detail.viewKey,
-    retained: detail.retained,
-    reason: detail.reason,
-  }),
-);
-shell.addEventListener('nimi:revoked', () =>
-  applyTransition({ scope: null, viewKey: null, retained: false, reason: 'revoked' }),
-);
-shell.addEventListener('nimi:state-change', ({ detail }) => {
-  if (detail.snapshot.revoked) {
-    applyTransition(initialSessionInput(detail.snapshot));
-  } else if (shouldClearRevocationOnStateChange(viewState, detail.snapshot)) {
-    applyTransition({ scope: null, viewKey: null, retained: false, reason: 'signed-out' });
-  }
-});
-applyTransition(initialSessionInput(shell.snapshot));
+void waitForNimiShell()
+  .then((shell) => {
+    shellRef = shell;
+    shell.addEventListener('nimi:scope-change', ({ detail }) =>
+      applyTransition({
+        scope: detail.scope,
+        viewKey: detail.viewKey,
+        retained: detail.retained,
+        reason: detail.reason,
+      }),
+    );
+    shell.addEventListener('nimi:revoked', () =>
+      applyTransition({ scope: null, viewKey: null, retained: false, reason: 'revoked' }),
+    );
+    shell.addEventListener('nimi:state-change', ({ detail }) => {
+      if (detail.snapshot.revoked) {
+        applyTransition(initialSessionInput(detail.snapshot));
+      } else if (shouldClearRevocationOnStateChange(viewState, detail.snapshot)) {
+        applyTransition({ scope: null, viewKey: null, retained: false, reason: 'signed-out' });
+      }
+    });
+    applyTransition(initialSessionInput(shell.snapshot));
+  })
+  .catch(() => {
+    // Guest preview stays usable even if `<nimi-shell>` never upgrades.
+  });
