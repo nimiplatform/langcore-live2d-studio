@@ -136,14 +136,27 @@ export function planScopeTransition(
   };
 }
 
+export function initialSessionInput(snapshot: Pick<NimiAppSessionSnapshot, 'revoked' | 'view'>): ScopeTransitionInput {
+  if (snapshot.revoked) {
+    return { scope: null, viewKey: null, retained: false, reason: 'revoked' };
+  }
+  const { view } = snapshot;
+  return {
+    scope: view?.scope ?? null,
+    viewKey: view?.viewKey ?? null,
+    retained: view?.scope === null,
+    reason: view?.scope ? 'connected' : 'initial',
+  };
+}
+
 export function shouldClearRevocationOnStateChange(
   prev: ShellViewState,
-  snapshot: Pick<NimiAppSessionSnapshot, 'identity' | 'runtime' | 'pendingRevocation'>,
+  snapshot: Pick<NimiAppSessionSnapshot, 'identity' | 'runtime' | 'revoked'>,
 ): boolean {
   return (
     prev.revoked &&
     snapshot.identity.status === 'signed-out' &&
-    !snapshot.pendingRevocation &&
+    !snapshot.revoked &&
     snapshot.runtime.status === 'disconnected' &&
     snapshot.runtime.reason === 'signed-out'
   );

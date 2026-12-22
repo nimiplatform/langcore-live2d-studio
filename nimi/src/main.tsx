@@ -20,6 +20,7 @@ import { createStudioAdapter } from './nimiAdapter';
 import { Studio } from './create/CreateSidebar';
 import {
   INITIAL_SHELL_VIEW_STATE,
+  initialSessionInput,
   isDesktopCarrier,
   planScopeTransition,
   shouldClearRevocationOnStateChange,
@@ -140,14 +141,10 @@ shell.addEventListener('nimi:revoked', () =>
   applyTransition({ scope: null, viewKey: null, retained: false, reason: 'revoked' }),
 );
 shell.addEventListener('nimi:state-change', ({ detail }) => {
-  if (shouldClearRevocationOnStateChange(viewState, detail.snapshot)) {
+  if (detail.snapshot.revoked) {
+    applyTransition(initialSessionInput(detail.snapshot));
+  } else if (shouldClearRevocationOnStateChange(viewState, detail.snapshot)) {
     applyTransition({ scope: null, viewKey: null, retained: false, reason: 'signed-out' });
   }
 });
-const initialViewKey = shell.snapshot.webView?.viewKey ?? shell.scope?.viewKey ?? null;
-applyTransition({
-  scope: shell.scope,
-  viewKey: initialViewKey,
-  retained: false,
-  reason: shell.scope ? 'connected' : 'initial',
-});
+applyTransition(initialSessionInput(shell.snapshot));

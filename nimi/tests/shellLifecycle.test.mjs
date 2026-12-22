@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   INITIAL_SHELL_VIEW_STATE,
+  initialSessionInput,
   isDesktopCarrier,
   planScopeTransition,
   shouldClearRevocationOnStateChange,
@@ -133,7 +134,7 @@ test('revoked clears private data, deduplicates paired scope-change, and explici
     shouldClearRevocationOnStateChange(revoked.next, {
       identity: { status: 'signed-out' },
       runtime: { status: 'disconnected', reason: 'signed-out' },
-      pendingRevocation: false,
+      revoked: false,
     }),
     true,
   );
@@ -141,7 +142,7 @@ test('revoked clears private data, deduplicates paired scope-change, and explici
     shouldClearRevocationOnStateChange(revoked.next, {
       identity: { status: 'signed-out' },
       runtime: { status: 'disconnected' },
-      pendingRevocation: false,
+      revoked: false,
     }),
     false,
   );
@@ -176,4 +177,18 @@ test('cross-account viewKey change never preserves the previous account workspac
   assert.equal(switchedB.preserveWorkspace, false);
   assert.equal(switchedB.clearPrivateData, true);
   assert.equal(switchedB.next.viewKey, 'account-b');
+});
+
+test('late mounting respects revocation and uses the admitted view on desktop and Web', () => {
+  const late = planScopeTransition(INITIAL_SHELL_VIEW_STATE, initialSessionInput({ revoked: true, view: null }));
+  assert.equal(late.next.revoked, true);
+  assert.equal(late.next.scope, null);
+  const guest = initialSessionInput({ revoked: false, view: null });
+  assert.equal(guest.reason, 'initial');
+  const scope = fakeScope('connection-2');
+  for (const key of ['connection-2', 'web-1-1']) {
+    const next = initialSessionInput({ revoked: false, view: { viewKey: key, scope } });
+    assert.equal(next.viewKey, key);
+    assert.equal(next.scope, scope);
+  }
 });
