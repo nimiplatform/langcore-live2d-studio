@@ -1,6 +1,7 @@
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
 import type { FaceTrackingConfig, ParamId, ParamValues, TrackingTelemetry } from '../types/live2d.ts';
 import { OneEuroFilter } from './bezierWarp.ts';
+import { resolveMediaPipeAssetPaths } from './mediapipeAssets.ts';
 import { openTrackingCamera } from './openTrackingCamera.ts';
 import { computeEyeAndGazeParams } from './petFaceCompensation.ts';
 
@@ -14,9 +15,6 @@ interface CalibrationOffsets {
   blinkL?: number;
   blinkR?: number;
 }
-
-const WASM_LOCAL = './mediapipe/wasm';
-const MODEL_LOCAL = './mediapipe/face_landmarker.task';
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -151,12 +149,13 @@ export class WebcamFaceTracker {
       if (!this.landmarker) {
         const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
         if (session !== this.sessionSeq) return;
-        const fileset = await FilesetResolver.forVisionTasks(WASM_LOCAL);
+        const { wasmBase, modelPath } = resolveMediaPipeAssetPaths();
+        const fileset = await FilesetResolver.forVisionTasks(wasmBase);
         if (session !== this.sessionSeq) return;
 
         const createLandmarker = (delegate: 'GPU' | 'CPU') =>
           FaceLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: MODEL_LOCAL, delegate },
+            baseOptions: { modelAssetPath: modelPath, delegate },
             outputFaceBlendshapes: true,
             outputFacialTransformationMatrixes: true,
             runningMode: 'VIDEO',

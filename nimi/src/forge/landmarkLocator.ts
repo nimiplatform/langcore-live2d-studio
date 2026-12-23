@@ -2,6 +2,7 @@ import type { Anchors, Point, Raster } from './types.ts';
 import { findComponents } from './imageNormalize.ts';
 import { blank } from './rigParts.ts';
 import { rasterCanvas } from './browserRigKit.ts';
+import { resolveMediaPipeAssetPaths } from '../../../src/engine/mediapipeAssets.ts';
 
 // Some illustrated faces do not trigger the face detector. Estimate a head width from
 // the upper silhouette, so the fallback also follows off-center or padded portraits.
@@ -102,9 +103,10 @@ export function silhouetteAnchors(image: Raster): Anchors {
 
 export async function locateLandmarks(image: Raster) {
   const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
-  const fileset = await FilesetResolver.forVisionTasks('./mediapipe/wasm');
+  const { wasmBase, modelPath } = resolveMediaPipeAssetPaths();
+  const fileset = await FilesetResolver.forVisionTasks(wasmBase);
   const detector = await FaceLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: './mediapipe/face_landmarker.task', delegate: 'CPU' },
+    baseOptions: { modelAssetPath: modelPath, delegate: 'CPU' },
     runningMode: 'IMAGE',
     numFaces: 1,
   });
