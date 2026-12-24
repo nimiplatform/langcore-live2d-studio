@@ -76,6 +76,7 @@ build:
   build_command: pnpm run build:nimi
   test_command: pnpm run test:app
 metadata:
+  support_url: https://github.com/nimiplatform/nimi/issues
   icon: assets/app-icon.png
   release_notes: RELEASE_NOTES.md
   storefront:
